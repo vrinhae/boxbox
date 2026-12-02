@@ -102,13 +102,13 @@ class RaceSim:
             return rivals.pivot(index="lap", columns="driver", values=col).reindex(
                 index=range(1, self.total + 1), columns=self.rivals)
 
-        self.r_end = pv("lap_end").to_numpy(float)
-        self.r_time = pv("lap_time").to_numpy(float)
-        self.r_pit_in = pv("pit_in").astype("boolean").fillna(False).to_numpy(bool)
-        self.r_pit_out = pv("pit_out").astype("boolean").fillna(False).to_numpy(bool)
-        self.r_stint = pv("stint").to_numpy(float)
-        self.r_comp = pv("compound").to_numpy(object)
-        self.r_age = pv("tyre_age").to_numpy(float)
+        self.r_end = pv("lap_end").to_numpy(float, copy=True)
+        self.r_time = pv("lap_time").to_numpy(float, copy=True)
+        self.r_pit_in = pv("pit_in").astype("boolean").fillna(False).to_numpy(bool, copy=True)
+        self.r_pit_out = pv("pit_out").astype("boolean").fillna(False).to_numpy(bool, copy=True)
+        self.r_stint = pv("stint").to_numpy(float, copy=True)
+        self.r_comp = pv("compound").to_numpy(object, copy=True)
+        self.r_age = pv("tyre_age").to_numpy(float, copy=True)
         self.covers: list[dict] = []     # rival reactions, for logs and the viewer
 
         first = laps[(laps["driver"] == driver) & (laps["lap"] == 1)].iloc[0]
