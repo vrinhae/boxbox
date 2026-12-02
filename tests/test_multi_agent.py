@@ -23,8 +23,9 @@ class PitWallLLM:
     """Telemetry and rivals give fixed reports; the Strategist plans one stop (in-lap `stop`) and later
     tries to move it to `later_move` with no stated reason; the Engineer accepts (or always sends back)."""
 
-    def __init__(self, stop=18, later_move=None, send_back=False, bad_first_plan=False):
+    def __init__(self, stop=18, later_move=None, send_back=False, bad_first_plan=False, rogue_box=None):
         self.stop, self.later_move, self.send_back, self.bad_first = stop, later_move, send_back, bad_first_plan
+        self.rogue_box = rogue_box      # laps where the Engineer boxes against Plan A
         self.calls = {"Telemetry": 0, "Rival": 0, "Strategist": 0, "Engineer": 0}
         self.chat = NS(completions=NS(create=self._create))
 
@@ -51,6 +52,8 @@ class PitWallLLM:
         self.calls["Engineer"] += 1
         stops = re.findall(r'"lap": (\d+), "compound": "(\w+)"', user.split("Strategist proposal")[-1])
         due = [c for s, c in stops if int(s) == lap + 1]
+        if self.rogue_box and lap in self.rogue_box:
+            return reply({"verdict": "accept", "action": "box", "compound": "MEDIUM", "reason": "cover the undercut"})
         if self.send_back:
             return reply({"verdict": "send_back", "question": "why?", "action": "stay", "reason": "unconvinced"})
         if due:
@@ -155,3 +158,13 @@ def test_code_mode_swaps_analysis_tools_for_run_python(tmp_path):
     assert {"run_python", "list_functions", "save_function"} <= tele and "stint_pace" not in tele
     assert seen["You are the Race Engineer, in charge of the pit wall"] == set()      # no tools, no code
     assert agent.library.saved_dir == tmp_path / f"{r['run_id']}_library"             # fresh library per run
+
+
+def test_engineer_cant_add_a_stop_that_plan_a_doesnt_have(tmp_path):
+    # Fixed routing asks every lap; after the planned stop the Engineer keeps boxing off-plan. Green
+    # flag, no cliff, no tyre-rule problem, so the stop is refused and the race stays one-stop.
+    llm = PitWallLLM(stop=18, rogue_box=set(range(20, 40)))
+    r, events, _ = run(tmp_path, llm, routing="fixed")
+    assert r["stops"] == [18]
+    refused = [e for e in events if e["event"] == "decision" and "unplanned stop" in e["reason"]]
+    assert refused and all(not e.get("compound") for e in refused)

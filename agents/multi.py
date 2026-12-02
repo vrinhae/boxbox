@@ -182,7 +182,7 @@ class MultiAgent:
             feedback = str(verdict.get("question") or "please justify the plan")
 
         self._adopt(snap, proposal)
-        return self._final(snap, verdict)
+        return self._final(snap, verdict, self._emergency(snap, triggers, reports))
 
     # ---- routing -------------------------------------------------------------------
     def _triggers(self, snap: LapSnapshot) -> list[str]:
@@ -232,7 +232,7 @@ class MultiAgent:
                 continue
             if gap > UNDERCUT_CLEAR_S and self.close[side] == other.driver:
                 self.close[side] = None                     # cleared: next time it closes in is news
-            elif gap < UNDERCUT_GAP_S and self.close[side] != other.driver \
+            elif 0 < gap < UNDERCUT_GAP_S and self.close[side] != other.driver \
                     and snap.lap - self.close_lap[side] >= UNDERCUT_COOLDOWN:
                 self.close[side], self.close_lap[side] = other.driver, snap.lap
                 out.append(f"car {side} ({other.driver}) now within {UNDERCUT_GAP_S} s (undercut range)")
@@ -316,19 +316,35 @@ class MultiAgent:
         self._log("plan", snap, plan_a=self.plan.stops, contingencies=self.plan.contingencies,
                   reason=self.plan.reason, revised=old is not None)
 
-    def _final(self, snap: LapSnapshot, verdict: dict | None) -> Decision:
+    @staticmethod
+    def _emergency(snap: LapSnapshot, triggers: list[str], reports: dict) -> str | None:
+        """A reason the Engineer may box off-plan: anything else has to go through a revised Plan A."""
+        if snap.track_status in NEUTRAL:
+            return f"{snap.track_status.value} out"
+        if (reports.get("Telemetry Analyst") or {}).get("cliff") is True:
+            return "tyre cliff"
+        for t in triggers:
+            if t.startswith(("pace drop", "two-compound rule")):
+                return t
+        return None
+
+    def _final(self, snap: LapSnapshot, verdict: dict | None, emergency: str | None = None) -> Decision:
         verdict = verdict or {}
         reason = str(verdict.get("reason") or "")[:300]
         allowed = {r.compound.value for r in snap.history if r.compound in DRY}
+        due = self.plan.due(snap.lap) if self.plan else None
+        if str(verdict.get("action", "")).lower() == "box" and not due and not emergency:
+            # Plan A has no stop here and nothing forces one: a stop costs ~22 s, so the
+            # Strategist has to revise the plan (with a belief change) first.
+            return Decision(reason=f"Race Engineer wanted an unplanned stop ({reason or 'no reason'}); Plan A has "
+                                   "none and there's no SC/VSC, cliff, pace drop or tyre-rule reason: staying out")
         if str(verdict.get("action", "")).lower() == "box":
-            comp = str(verdict.get("compound") or (self.plan.due(snap.lap) or {}).get("compound") or "").upper()
+            comp = str(verdict.get("compound") or (due or {}).get("compound") or "").upper()
             if comp in allowed:
-                due = self.plan.due(snap.lap) if self.plan else None
                 self._take_stop(snap.lap + 1, planned=bool(due and due["compound"] == comp))
                 return Decision(box=True, compound=comp, reason=reason or "Race Engineer: box")
             return Decision(reason=f"Race Engineer asked to box for {comp or 'no compound'}, not available: staying out")
         if "error" in verdict or not verdict:
-            due = self.plan.due(snap.lap) if self.plan else None
             if due:   # engineer unusable: the committed plan still stands
                 self._take_stop(snap.lap + 1, planned=True)
                 return Decision(box=True, compound=due["compound"], reason="Plan A (no usable engineer reply)")

@@ -76,15 +76,30 @@ def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, 
         t = end_at.get((b.driver, a.lap))
         return None if t is None or b.retired or a.retired else round(float(a.lap_end - t), 3)
 
+    # A car still out on track (often in the pit lane) shows its gap from its last line crossing,
+    # which can put it "ahead" of cars it's now behind. Real timing shows no gap until it crosses
+    # again, so drop any gap that contradicts the running order.
+    to_leader, floor = [], 0.0
+    for i, r in last.iterrows():
+        g = gap(r, leader) if i else 0.0
+        if g is not None and g < floor:
+            g = None
+        floor = g if g is not None else floor
+        to_leader.append(g)
+
+    def between(a, b):
+        g = gap(a, b)
+        return g if g is not None and g > 0 else None
+
     drivers = []
     for i, r in last.iterrows():
         laps_d = seen[seen["driver"] == r.driver]
         changes = laps_d["stint"].diff().fillna(0) > 0
         drivers.append(DriverState(
             driver=r.driver, team=teams.get(r.driver, ""), position=None if r.retired else i + 1,
-            gap_to_leader=gap(r, leader) if i else 0.0,
-            gap_ahead=gap(r, last.iloc[i - 1]) if i else None,
-            gap_behind=gap(last.iloc[i + 1], r) if i + 1 < len(last) else None,
+            gap_to_leader=to_leader[i],
+            gap_ahead=between(r, last.iloc[i - 1]) if i else None,
+            gap_behind=between(last.iloc[i + 1], r) if i + 1 < len(last) else None,
             last_lap_time=_num(r.lap_time), compound=_compound(r.compound), tyre_age=int(r.tyre_age),
             stint=int(r.stint), pit_stops=int(changes.sum()),
             compounds_used=tuple(dict.fromkeys(_compound(c) for c in laps_d["compound"])),
