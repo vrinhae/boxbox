@@ -87,8 +87,14 @@ Raised but not decided. Decide together, then move the outcome to the decisions 
 ### Q2. Loader should take any race (Aidan; #2)
 We want a historical library to browse old races, not just one test race. Write the loader as e.g. `load_race(year, event)` rather than hard-coding Bahrain. No extra work if done from the start.
 
-### Q5. Viewer race picker (Valarie, week 6)
-The viewer only shows races that have been run (it reads `logs/`), so it needs dropdowns for race, driver and system built from the log files. The mockup is missing this. Races are run from the terminal, e.g. `python -m eval.run --race 2026_austin --driver LEC --system multi_agent`.
+### Q5. Viewer race / driver / system picker (Valarie, Mon 7 Dec)
+Dropdowns for race, driver and system, in two layers:
+- **Already run:** drivers with a log in `logs/` replay instantly. Free, since the viewer only reads logs.
+- **Not run yet:** the driver dropdown lists every finisher; for one without a log, a **"Run this driver"** button starts the replay in the background (same code as `python -m eval.run --race ... --driver ... --system ...`), shows progress, and writes a log so it's instant next time. Costs real LLM calls and needs `OPENROUTER_API_KEY` on the machine running the viewer.
+- Drivers the simulator can't model reliably (too few clean laps, e.g. BOT at 2026 Spielberg) are shown greyed out.
+- `run_id` encodes race, driver and system, e.g. `2026_spielberg_LEC_multi_agent`.
+- For the presentation, pre-run the drivers to show so the demo doesn't depend on the API or Wi-Fi.
+- Valarie: yes. Aidan: ?
 
 ### Q6. Optimiser baseline (both; Should tier, after the simulator)
 A non-LLM baseline that, each lap, tries every remaining pit lap and compound in the simulator and picks the lowest predicted race time. It answers "do we need LLM agents, or does plain optimisation do as well?", which the rule-based baseline can't.
