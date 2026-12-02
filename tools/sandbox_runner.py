@@ -1,6 +1,6 @@
 """Runs inside the sandbox child process. Not imported by anything; run_python starts it.
 
-    python -I tools/sandbox_runner.py <workdir> <memory_mb> <cpu_seconds>
+    python -I runner.py <workdir> <memory_mb> <cpu_seconds>
 
 <workdir>/data.json holds the lap-truncated snapshot data, <workdir>/code.py the
 agent's code. The code sees pandas as pd, numpy as np, and:
@@ -11,8 +11,9 @@ agent's code. The code sees pandas as pd, numpy as np, and:
 plus any shared library functions. Setting `result = ...` returns it as JSON;
 printed output comes back too.
 
-An audit hook blocks the network, subprocesses, and opening files outside the
-workdir and Python's own libraries, so the code can't read data/races (the future).
+It runs under bubblewrap, so the repo and home directory don't exist in here. As a
+second layer, an audit hook blocks the network, subprocesses, and opening files outside
+the workdir and Python's own libraries.
 """
 
 import json

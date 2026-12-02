@@ -1,10 +1,13 @@
 """run_python: agents run their own analysis code on the snapshot, in a locked-down child process.
 
 Isolation, in layers:
-- network: the child runs under `unshare -rn` (a private network namespace with no
-  interfaces) when the machine allows it; an audit hook blocks sockets either way
-- files: the audit hook allows only the temp workdir and Python's libraries, so the
-  code can't read data/races or the cache (the future) or anything else
+- files: the child runs under bubblewrap (`bwrap`) in a fresh filesystem holding only
+  /usr, the Python install (read-only) and its temp workdir. The repo (data/races,
+  logs, .env), the home directory and the FastF1 cache don't exist in there, so no
+  library can read the future, whether it opens files from Python or from C (pyarrow).
+- network, processes: bwrap unshares every namespace (no network interfaces)
+- audit hook, as a second layer: blocks sockets, subprocesses, ctypes, deletes, and
+  Python-level opens outside the workdir and Python's libraries
 - no subprocesses, no ctypes, no deleting files (audit hook)
 - resources: wall-clock timeout, CPU-time and memory limits, 1 MB output files
 - data: only the lap-truncated snapshot is written into the workdir
@@ -19,8 +22,8 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
-from functools import lru_cache
 from pathlib import Path
 
 from data.schema import LapSnapshot
@@ -29,16 +32,40 @@ RUNNER = Path(__file__).with_name("sandbox_runner.py")
 TIMEOUT_S = 10
 MEMORY_MB = 1024
 MAX_OUTPUT = 4000      # characters of printed output sent back to the LLM
+BOX_WORK = "/work"     # the workdir's path inside the sandbox
 
 
-@lru_cache(maxsize=1)
-def _can_unshare() -> bool:
-    if not shutil.which("unshare"):
-        return False
-    try:
-        return subprocess.run(["unshare", "-rn", "true"], capture_output=True, timeout=5).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+class SandboxUnavailable(RuntimeError):
+    pass
+
+
+def _python_dirs() -> list[str]:
+    """Everything the interpreter and its packages need, outside /usr."""
+    paths = {sys.prefix, sys.base_prefix, sys.exec_prefix, os.path.dirname(os.path.realpath(sys.executable)),
+             *sysconfig.get_paths().values()}
+    dirs = sorted({os.path.realpath(p) for p in paths if p and os.path.isdir(p)})
+    return [d for d in dirs if not d.startswith("/usr/") and d != "/usr"
+            and not any(d.startswith(o + os.sep) for o in dirs if o != d)]
+
+
+def _bwrap_cmd(work: str) -> list[str]:
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise SandboxUnavailable("run_python needs bubblewrap: sudo apt install bubblewrap")
+    cmd = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+           "--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    for d in ("/bin", "/lib", "/lib64", "/sbin"):
+        if os.path.islink(d):
+            cmd += ["--symlink", os.readlink(d), d]
+        elif os.path.isdir(d):
+            cmd += ["--ro-bind", d, d]
+    for f in ("/etc/ld.so.cache", "/etc/localtime"):
+        cmd += ["--ro-bind-try", f, f]
+    for d in _python_dirs():
+        cmd += ["--ro-bind", d, d]
+    return cmd + ["--bind", work, BOX_WORK, "--chdir", BOX_WORK,
+                  "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "OPENBLAS_NUM_THREADS", "1",
+                  "--setenv", "OMP_NUM_THREADS", "1"]
 
 
 def snapshot_data(snap: LapSnapshot) -> dict:
@@ -61,13 +88,12 @@ def run_python(snap: LapSnapshot, code: str, *, timeout: float = TIMEOUT_S, memo
         data = snapshot_data(snap) | {"library": library or []}
         Path(work, "data.json").write_text(json.dumps(data))
         Path(work, "code.py").write_text(code)
+        shutil.copy(RUNNER, Path(work, "runner.py"))     # the repo itself isn't visible inside
         # The child sets its own memory/CPU/file-size limits first thing (thread-safe, unlike preexec_fn).
-        cmd = [sys.executable, "-I", str(RUNNER), work, str(memory_mb), str(int(timeout) + 1)]
-        if _can_unshare():
-            cmd = ["unshare", "-rn"] + cmd
-        env = {"PATH": "/usr/bin:/bin", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}  # no API keys
+        cmd = _bwrap_cmd(work) + [sys.executable, "-I", f"{BOX_WORK}/runner.py", BOX_WORK, str(memory_mb),
+                                  str(int(timeout) + 1)]
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=work, env=env)
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env={})   # no API keys
         except subprocess.TimeoutExpired:
             return {"error": f"timed out after {timeout} s"}
     out, result = p.stdout, None

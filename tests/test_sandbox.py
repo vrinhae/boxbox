@@ -20,9 +20,27 @@ def test_code_sees_the_snapshot_and_returns_results():
     assert "error" not in r
 
 
+REPO = RACE_FILE.parents[3]
+
+
+@pytest.mark.parametrize("code", [                                                     # the future, from C
+    f"import pandas as pd; result = len(pd.read_parquet({str(RACE_FILE)!r}))",
+    f"import pyarrow.parquet as pq; result = pq.read_table({str(RACE_FILE)!r}).num_rows",
+    f"import pyarrow as pa; result = len(pa.OSFile({str(RACE_FILE)!r}).read())",
+    f"import os; result = os.listdir(os.path.expanduser('~'))",
+])
+def test_repo_and_home_dont_exist_inside(code):
+    r = run_python(SNAP, code)
+    assert "result" not in r and r.get("error"), r
+
+
+def test_only_the_python_install_is_visible_from_the_repo():
+    r = run_python(SNAP, f"import os; result = os.listdir({str(REPO)!r})")
+    assert set(r.get("result", [])) <= {".venv"}, r      # no data/, logs/, .env, cache
+
+
 @pytest.mark.parametrize("code, why", [
     (f"open({str(RACE_FILE)!r}, 'rb').read(5)", "can't open"),                          # the future
-    (f"import pandas as pd; pd.read_parquet({str(RACE_FILE)!r})", "can't open"),
     ("open('/etc/passwd').read()", "can't open"),
     ("open('/tmp/pitwall_escape.txt', 'w').write('x')", "can't open"),
     ("import socket; socket.create_connection(('1.1.1.1', 80), timeout=2)", "not allowed"),

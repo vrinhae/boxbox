@@ -14,6 +14,8 @@ cp .env.example .env   # then add your OpenRouter API key
 pytest
 ```
 
+The `run_python` sandbox needs bubblewrap: `sudo apt install bubblewrap`.
+
 If `python3 -m venv` fails with "ensurepip is not available" (common on WSL/Ubuntu), run `sudo apt install python3-venv`, or use [uv](https://docs.astral.sh/uv/): `uv venv .venv && uv pip install -e ".[dev]"`.
 
 LLM calls go through [OpenRouter](https://openrouter.ai). Set `OPENROUTER_API_KEY` and pick a model with `PITWALL_MODEL` in `.env`.
