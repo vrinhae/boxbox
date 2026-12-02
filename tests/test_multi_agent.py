@@ -115,13 +115,16 @@ def test_unusable_first_plan_is_retried_next_lap(tmp_path):
 def test_undercut_range_alerts_once_per_car_until_it_drops_back():
     agent = MultiAgent(client=None, model="fake")
 
-    def snap(gap_ahead):
-        cars = [NS(driver="VER", position=1, retired=False, gap_ahead=None, gap_behind=gap_ahead),
+    def snap(lap, gap_ahead, ahead="VER"):
+        cars = [NS(driver=ahead, position=1, retired=False, gap_ahead=None, gap_behind=gap_ahead),
                 NS(driver="LEC", position=2, retired=False, gap_ahead=gap_ahead, gap_behind=None)]
-        return NS(drivers=cars, ego_driver="LEC")
+        return NS(drivers=cars, ego_driver="LEC", lap=lap)
 
-    alerts = [bool(agent._undercut_range(snap(g))) for g in (3.0, 1.2, 1.6, 1.3, 1.4, 2.8, 1.1)]
+    alerts = [bool(agent._undercut_range(snap(i * 5, g))) for i, g in enumerate((3.0, 1.2, 1.6, 1.3, 1.4, 2.8, 1.1), 1)]
     assert alerts == [False, True, False, False, False, False, True]   # wobble ignored; re-closing counts
+    # Passing through traffic: a new car ahead every lap only alerts once per cool-down.
+    traffic = [bool(agent._undercut_range(snap(100 + i, 1.0, ahead=c))) for i, c in enumerate("ABCDEF")]
+    assert traffic == [True, False, False, False, False, True]
 
 
 def test_logging_from_threads_keeps_lines_whole(tmp_path):
@@ -132,3 +135,23 @@ def test_logging_from_threads_keeps_lines_whole(tmp_path):
         list(pool.map(lambda i: log_event("r", i, "tool_call", run_id="t", log_dir=tmp_path, blob=big), range(40)))
     events = read_events(tmp_path / "t.jsonl")
     assert len(events) == 40 and all(e["blob"] == big for e in events)
+
+
+def test_code_mode_swaps_analysis_tools_for_run_python(tmp_path):
+    seen = {}
+
+    class Recorder(PitWallLLM):
+        def _create(self, **kw):
+            role = kw["messages"][0]["content"].split(".")[0]
+            seen.setdefault(role, {t["function"]["name"] for t in kw.get("tools", [])})
+            return super()._create(**kw)
+
+    laps, meta = synthetic_race()
+    agent = MultiAgent(client=Recorder(stop=18), model="fake", tools="code")
+    r = replay("synthetic", "AAA", agent, data=(laps, pd.DataFrame(columns=RC_COLS), meta), log_dir=tmp_path,
+               reactive_rivals=False)
+    assert r["system"] == "multi_agent_code" and r["stops"] == [18]
+    tele = seen["You are the Telemetry Analyst on an F1 pit wall"]
+    assert {"run_python", "list_functions", "save_function"} <= tele and "stint_pace" not in tele
+    assert seen["You are the Race Engineer, in charge of the pit wall"] == set()      # no tools, no code
+    assert agent.library.saved_dir == tmp_path / f"{r['run_id']}_library"             # fresh library per run

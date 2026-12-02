@@ -1,0 +1,78 @@
+"""Runs inside the sandbox child process. Not imported by anything; run_python starts it.
+
+    python -I tools/sandbox_runner.py <workdir> <memory_mb> <cpu_seconds>
+
+<workdir>/data.json holds the lap-truncated snapshot data, <workdir>/code.py the
+agent's code. The code sees pandas as pd, numpy as np, and:
+    laps          DataFrame, every completed lap so far (all drivers)
+    drivers       DataFrame, standings at the current lap
+    race_control  DataFrame, messages so far
+    ego, lap, total_laps
+plus any shared library functions. Setting `result = ...` returns it as JSON;
+printed output comes back too.
+
+An audit hook blocks the network, subprocesses, and opening files outside the
+workdir and Python's own libraries, so the code can't read data/races (the future).
+"""
+
+import json
+import os
+import resource
+import sys
+
+WORK = os.path.realpath(sys.argv[1])
+_MEM, _CPU = int(sys.argv[2]), int(sys.argv[3])
+resource.setrlimit(resource.RLIMIT_AS, (_MEM * 2**20,) * 2)
+resource.setrlimit(resource.RLIMIT_CPU, (_CPU, _CPU))
+resource.setrlimit(resource.RLIMIT_FSIZE, (2**20, 2**20))
+LIB_DIRS = {os.path.realpath(p) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)}
+BLOCKED = ("socket.", "subprocess.", "os.system", "os.exec", "os.spawn", "os.fork", "os.posix_spawn",
+           "os.kill", "ctypes.", "shutil.rmtree", "os.remove", "os.rename", "os.rmdir", "pty.", "winreg.")
+
+import numpy as np   # noqa: E402  imported before the hook so their own files load normally
+import pandas as pd  # noqa: E402
+
+
+def _allowed(path: str, writing: bool) -> bool:
+    real = os.path.realpath(path)
+    if real == WORK or real.startswith(WORK + os.sep):
+        return True
+    return not writing and any(real == d or real.startswith(d + os.sep) for d in LIB_DIRS)
+
+
+def _hook(event, args):
+    if event.startswith(BLOCKED):
+        raise PermissionError(f"sandbox: {event} is not allowed")
+    if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+        path = os.fsdecode(args[0])
+        mode = args[1] if len(args) > 1 and isinstance(args[1], str) else "r"
+        flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
+        writing = any(c in mode for c in "wax+") or bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
+        if not _allowed(path, writing):
+            raise PermissionError(f"sandbox: can't open {path}; only the snapshot data is available")
+
+
+def main() -> None:
+    with open(os.path.join(WORK, "data.json")) as f:
+        data = json.load(f)
+    with open(os.path.join(WORK, "code.py")) as f:
+        code = f.read()
+    ns = {
+        "pd": pd, "np": np,
+        "laps": pd.DataFrame(data["laps"]), "drivers": pd.DataFrame(data["drivers"]),
+        "race_control": pd.DataFrame(data["race_control"]),
+        "ego": data["ego"], "lap": data["lap"], "total_laps": data["total_laps"],
+    }
+    for src in data.get("library", []):          # shared functions, defined before the hook
+        exec(compile(src["code"], f"<library:{src['name']}>", "exec"), ns)
+    os.chdir(WORK)
+    sys.addaudithook(_hook)                       # can't be removed once added
+    exec(compile(code, "<agent code>", "exec"), ns)
+    result = ns.get("result")
+    if result is not None:
+        sys.stdout.flush()
+        print("\n__RESULT__" + json.dumps(result, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+
+
+if __name__ == "__main__":
+    main()

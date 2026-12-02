@@ -1,10 +1,10 @@
 from tests.fixtures.fake_snapshot import fake_snapshot
 from tools.jsonl_log import read_events
-from tools.registry import TOOL_SPECS, _TOOLS, run_tool
+from tools.registry import LIBRARY_TOOLS, TOOL_SPECS, _TOOLS, run_tool
 
 
 def test_every_spec_has_a_function():
-    assert {s["function"]["name"] for s in TOOL_SPECS} == set(_TOOLS)
+    assert {s["function"]["name"] for s in TOOL_SPECS} == set(_TOOLS) | LIBRARY_TOOLS
 
 
 def test_runs_tool_and_logs_it(tmp_path):

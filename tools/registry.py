@@ -14,6 +14,8 @@ from typing import Any, Callable
 from data.schema import LapSnapshot
 from tools.jsonl_log import DEFAULT_LOG_DIR, log_event
 from tools.analysis import pit_loss_seen, rival_summary, stint_pace
+from tools.library import Library
+from tools.sandbox import run_python
 from tools.query import get_race_control, query_laps
 
 TOOL_SPECS = [
@@ -88,6 +90,55 @@ TOOL_SPECS += [
     },
 ]
 
+CODE_TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": (
+                "Run Python on the race so far in a sandbox (no network, no files, 10 s). Preloaded: pd, np, "
+                "laps (every completed lap: driver, lap, lap_time, position, compound, tyre_age, stint, pit_in, "
+                "pit_out, track_status, is_accurate), drivers (current standings, gaps, tyres), race_control, "
+                "ego, lap, total_laps, and every library function (see list_functions). Set `result = ...` to "
+                "return a value; printed output comes back too."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"code": {"type": "string", "description": "Python source to run."}},
+                "required": ["code"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_functions",
+            "description": "Functions in the shared library (preloaded in run_python): signature, what it does, who wrote it.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_function",
+            "description": (
+                "Add a function you wrote to the shared library so every agent can call it in run_python on later "
+                "laps. Must be exactly one function with a docstring, taking data as arguments (e.g. laps)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "code": {"type": "string"}},
+                "required": ["name", "code"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+TOOL_SPECS += CODE_TOOL_SPECS
+CODE_TOOLS = [t["function"]["name"] for t in CODE_TOOL_SPECS]
+LIBRARY_TOOLS = {"run_python", "list_functions", "save_function"}
+
 _TOOLS: dict[str, Callable[..., Any]] = {
     "query_laps": query_laps, "get_race_control": get_race_control,
     "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
@@ -102,11 +153,18 @@ def run_tool(
     agent: str,
     run_id: str | None = None,
     log_dir: Path | str = DEFAULT_LOG_DIR,
+    library: Library | None = None,
 ) -> Any:
-    """Run one tool call and log it. Errors come back as {"error": ...} so the LLM can retry."""
+    """Run one tool call and log it. Errors come back as {"error": ...} so the LLM can retry.
+    library: the run's shared function library (code tools only)."""
+    lib = library or Library()
     fn = _TOOLS.get(name)
+    if name in LIBRARY_TOOLS:
+        fn = {"run_python": lambda snap, code: run_python(snap, code, library=lib.functions()),
+              "list_functions": lambda snap: lib.listing(),
+              "save_function": lambda snap, name, code: lib.save(name, code, snap)}[name]
     if fn is None:
-        result: Any = {"error": f"unknown tool {name!r}; available: {sorted(_TOOLS)}"}
+        result: Any = {"error": f"unknown tool {name!r}; available: {sorted(set(_TOOLS) | LIBRARY_TOOLS)}"}
     else:
         try:
             result = fn(snap, **args)

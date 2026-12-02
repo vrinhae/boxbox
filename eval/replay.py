@@ -125,8 +125,10 @@ def main() -> None:
     p.add_argument("system", choices=sorted(SYSTEMS))
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--routing", choices=["event", "fixed"], default="event", help="multi_agent only")
+    p.add_argument("--tools", choices=["tools", "code"], default="tools", help="multi_agent only: code = run_python + library")
+    p.add_argument("--library", help="multi_agent --tools code: shared library dir (cross-race memory)")
     a = p.parse_args()
-    kw = {"routing": a.routing} if a.system == "multi_agent" else {}
+    kw = dict(routing=a.routing, tools=a.tools, library_dir=a.library) if a.system == "multi_agent" else {}
     if a.system == "real":
         laps, rc, meta = read_race(a.race_id)
         kw = dict(laps=laps, driver=a.driver)

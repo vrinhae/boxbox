@@ -225,3 +225,4 @@ CLAUDE.local.md
 # PitWall data and run logs
 data/cache/
 logs/
+library/agent/

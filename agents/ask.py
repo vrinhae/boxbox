@@ -41,6 +41,7 @@ def ask(
     system: str | None = None,
     tools: list[str] | None = None,
     log_fields: dict | None = None,
+    library=None,
 ) -> str:
     """Answer `question` about `snap`. system replaces the default instructions (agents
     pass their role), used as given. tools limits which tools the LLM sees (default: all;
@@ -97,7 +98,8 @@ def ask(
             except json.JSONDecodeError:
                 result = {"error": f"arguments were not valid JSON: {c.function.arguments!r}"}
             else:
-                result = run_tool(c.function.name, args, snap, agent=agent, run_id=run_id, log_dir=log_dir)
+                result = run_tool(c.function.name, args, snap, agent=agent, run_id=run_id, log_dir=log_dir,
+                                  library=library)
             messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(result)})
 
     return f"(no answer after {max_rounds} rounds of tool calls)"

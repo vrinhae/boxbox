@@ -39,6 +39,7 @@ STOP_WARNING = 2       # laps before a planned stop to confirm it
 PACE_DROP_S = 0.7      # last clean lap this much slower than our recent median
 UNDERCUT_GAP_S = 1.5   # a car this close ahead or behind is in undercut range...
 UNDERCUT_CLEAR_S = 2.5  # ...and it only counts as news if the gap was above this before (gaps wobble)
+UNDERCUT_COOLDOWN = 5   # laps before another undercut-range alert on the same side (passing traffic)
 MAX_SEND_BACK = 2
 NEUTRAL = (TrackStatus.SC, TrackStatus.VSC, TrackStatus.RED)
 
@@ -46,7 +47,7 @@ JSON_ONLY = "Reply with only a JSON object, no other text."
 
 TELEMETRY = (
     "You are the Telemetry Analyst on an F1 pit wall. Estimate how fast our tyres are wearing, how "
-    "sure you are, and whether they are falling off a cliff. Use stint_pace (and query_laps if needed). "
+    "sure you are, and whether they are falling off a cliff. <<TOOLS>> "
     "Be honest about confidence: few laps or noisy times mean low confidence. " + JSON_ONLY +
     ' Format: {"wear_s_per_lap": number, "confidence": "low"|"medium"|"high", "cliff": true|false, '
     '"laps_left_on_set": integer estimate before the set is worth changing, "summary": "one sentence"}'
@@ -54,14 +55,14 @@ TELEMETRY = (
 RIVALS = (
     "You are the Rival Modeler on an F1 pit wall. For the cars near us, estimate the chance each pits "
     "in the next 3 laps and whether it threatens us with an undercut (it pits first and gains on new "
-    "tyres) or overcut. Use rival_summary (and query_laps, get_race_control if needed). " + JSON_ONLY +
+    "tyres) or overcut. <<TOOLS>> " + JSON_ONLY +
     ' Format: {"threats": [{"driver": "XXX", "p_pit_next_3_laps": 0-1, "threat": "undercut"|"overcut"|"none", '
     '"note": "short"}], "summary": "one sentence"}'
 )
 STRATEGIST = (
     "You are the Strategist on an F1 pit wall. You own Plan A: the remaining planned stops (in-lap "
     "number and tyres to fit) plus contingencies. Most races need one or two stops; a stop costs about "
-    "22 s (pit_loss_seen gives this race's figure); a dry race must use two different compounds. "
+    "22 s; a dry race must use two different compounds. <<TOOLS>> "
     "Plans are committed: keep the current plan unless a belief has changed (tyres wearing faster or "
     "slower than planned, a safety car making a stop cheap, a rival threat), and name that belief. "
     "A stop's lap is its in-lap: to box at the end of the next lap, plan a stop on lap current+1. " + JSON_ONLY +
@@ -77,6 +78,26 @@ ENGINEER = (
     ' Format: {"verdict": "accept"|"send_back", "question": "only when sending back", '
     '"action": "box"|"stay", "compound": "SOFT"|"MEDIUM"|"HARD" (only when boxing), "reason": "one sentence"}'
 )
+
+
+# Tools per role. "tools" mode: ready-made analysis tools. "code" mode (ablation): the agents write
+# their own analysis with run_python and share functions through the library instead.
+ROLE_TOOLS = {
+    "tools": {
+        "Telemetry Analyst": (["stint_pace", "query_laps"], "Use stint_pace (and query_laps if needed)."),
+        "Rival Modeler": (["rival_summary", "query_laps", "get_race_control"],
+                          "Use rival_summary (and query_laps, get_race_control if needed)."),
+        "Strategist": (["pit_loss_seen", "stint_pace", "rival_summary"],
+                       "pit_loss_seen gives this race's stop cost; stint_pace and rival_summary are there too."),
+    },
+    "code": {
+        "Telemetry Analyst": (["run_python", "list_functions", "save_function", "query_laps"], ""),
+        "Rival Modeler": (["run_python", "list_functions", "save_function", "query_laps", "get_race_control"], ""),
+        "Strategist": (["run_python", "list_functions", "save_function"], ""),
+    },
+}
+CODE_HINT = ("Analyse the data by writing Python with run_python. Check list_functions first and reuse "
+             "library functions; when you write something other agents could reuse, save it with save_function.")
 
 
 def parse_json(text: str | None) -> dict | None:
@@ -107,11 +128,15 @@ class Plan:
 
 class MultiAgent:
     def __init__(self, *, client=None, model: str | None = None, routing: str = "event",
-                 max_send_back: int = MAX_SEND_BACK):
+                 tools: str = "tools", max_send_back: int = MAX_SEND_BACK, library_dir: Path | str | None = None):
         if routing not in ("event", "fixed"):
             raise ValueError("routing must be 'event' or 'fixed'")
+        if tools not in ROLE_TOOLS:
+            raise ValueError("tools must be 'tools' or 'code'")
         self.client, self.model, self.routing, self.max_send_back = client, model, routing, max_send_back
-        self.name = "multi_agent" if routing == "event" else "multi_agent_fixed"
+        self.tools_mode, self.library_dir = tools, library_dir
+        self.name = "multi_agent" + ("_fixed" if routing == "fixed" else "") + ("_code" if tools == "code" else "")
+        self.library = None
         self.run_id: str | None = None
         self.log_dir: Path | str = "logs"
         self.plan: Plan | None = None
@@ -119,9 +144,14 @@ class MultiAgent:
         self.prev: LapSnapshot | None = None
         self.planned_done: set[int] = set()     # in-laps of stops taken because Plan A said so
         self.close: dict[str, str | None] = {"ahead": None, "behind": None}   # car we last alerted on, per side
+        self.close_lap: dict[str, int] = {"ahead": -99, "behind": -99}
 
     def start(self, *, run_id: str, log_dir: Path | str) -> None:
         self.run_id, self.log_dir = run_id, log_dir
+        if self.tools_mode == "code":
+            from tools.library import Library
+            # Fresh library per run unless a shared one is given (cross-race memory).
+            self.library = Library(self.library_dir or Path(log_dir) / f"{run_id}_library")
 
     # ---- each lap ------------------------------------------------------------------
     def decide(self, snap: LapSnapshot) -> Decision:
@@ -138,10 +168,9 @@ class MultiAgent:
         self._log("route", snap, triggers=triggers, agents=agents + ["Strategist", "Race Engineer"])
         self.last_routed = snap.lap
         # The specialists don't depend on each other: ask them at the same time.
-        jobs = {"Telemetry Analyst": (TELEMETRY, ["stint_pace", "query_laps"]),
-                "Rival Modeler": (RIVALS, ["rival_summary", "query_laps", "get_race_control"])}
+        jobs = {"Telemetry Analyst": TELEMETRY, "Rival Modeler": RIVALS}
         with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = {a: pool.submit(self._specialist, a, jobs[a][0], snap, jobs[a][1]) for a in agents if a in jobs}
+            futures = {a: pool.submit(self._specialist, a, jobs[a], snap) for a in agents if a in jobs}
             reports = {a: f.result() for a, f in futures.items()}
 
         feedback, proposal, verdict = None, None, None
@@ -203,8 +232,9 @@ class MultiAgent:
                 continue
             if gap > UNDERCUT_CLEAR_S and self.close[side] == other.driver:
                 self.close[side] = None                     # cleared: next time it closes in is news
-            elif gap < UNDERCUT_GAP_S and self.close[side] != other.driver:
-                self.close[side] = other.driver
+            elif gap < UNDERCUT_GAP_S and self.close[side] != other.driver \
+                    and snap.lap - self.close_lap[side] >= UNDERCUT_COOLDOWN:
+                self.close[side], self.close_lap[side] = other.driver, snap.lap
                 out.append(f"car {side} ({other.driver}) now within {UNDERCUT_GAP_S} s (undercut range)")
         return out
 
@@ -226,15 +256,21 @@ class MultiAgent:
         return set(running[max(0, i - window): i + window + 1]) - {snap.ego_driver}
 
     # ---- agents --------------------------------------------------------------------
-    def _ask(self, agent: str, role: str, prompt: str, snap: LapSnapshot, tools: list[str], rnd: int) -> dict:
+    def _ask(self, agent: str, role: str, prompt: str, snap: LapSnapshot, rnd: int) -> dict:
+        if agent == "Race Engineer":
+            tools, hint = [], ""                                  # the Engineer runs no tools or code
+        else:
+            tools, hint = ROLE_TOOLS[self.tools_mode][agent]
+            hint = hint or CODE_HINT
         text = ask(prompt, snap, client=self.client, model=self.model, agent=agent, run_id=self.run_id,
-                   log_dir=self.log_dir, max_rounds=3, system=role, tools=tools,
-                   log_fields={"negotiation_round": rnd})
+                   log_dir=self.log_dir, max_rounds=4 if self.tools_mode == "code" else 3,
+                   system=role.replace("<<TOOLS>>", hint), tools=tools,
+                   log_fields={"negotiation_round": rnd}, library=self.library)
         data = parse_json(text)
         return data if data is not None else {"error": f"unparseable reply: {(text or '')[:120]}"}
 
-    def _specialist(self, agent: str, role: str, snap: LapSnapshot, tools: list[str]) -> dict:
-        return self._ask(agent, role, briefing(snap) + "\n\nYour report:", snap, tools, 1)
+    def _specialist(self, agent: str, role: str, snap: LapSnapshot) -> dict:
+        return self._ask(agent, role, briefing(snap) + "\n\nYour report:", snap, 1)
 
     def _context(self, snap, triggers, reports) -> str:
         parts = [briefing(snap), "", "Why we're talking this lap: " + "; ".join(triggers),
@@ -248,14 +284,14 @@ class MultiAgent:
         if feedback:
             prompt += f"\nThe Race Engineer sent your proposal back: {feedback}"
         prompt += f"\n\nCurrent lap is {snap.lap}. Your proposal:"
-        return self._ask("Strategist", STRATEGIST, prompt, snap, ["pit_loss_seen", "stint_pace", "rival_summary"], rnd)
+        return self._ask("Strategist", STRATEGIST, prompt, snap, rnd)
 
     def _engineer(self, snap, triggers, reports, proposal, rnd) -> dict:
         prompt = self._context(snap, triggers, reports) + f"\nStrategist proposal (round {rnd}): {json.dumps(proposal)}"
         if rnd > self.max_send_back:
             prompt += "\nYou can't send it back again: make the final call."
         prompt += "\n\nYour verdict and call for this lap:"
-        return self._ask("Race Engineer", ENGINEER, prompt, snap, [], rnd)
+        return self._ask("Race Engineer", ENGINEER, prompt, snap, rnd)
 
     # ---- plan and final call -------------------------------------------------------
     def _adopt(self, snap: LapSnapshot, proposal: dict | None) -> None:
