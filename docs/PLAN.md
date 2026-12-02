@@ -41,19 +41,21 @@ def log_event(race_id: str, lap: int, event: str, *, run_id: str | None = None, 
 def read_events(path) -> list[dict]: ...
 ```
 
-## Roadmap
+## Schedule to the deadline (Tue 8 Dec)
 
-| Week | Valarie | Aidan |
+Full scope kept (Must, Should, viewer, sandbox, both ablations, optimiser). Issue numbers in brackets.
+
+| Day | Valarie | Aidan |
 |---|---|---|
-| 1 | Setup, JSONL logger, query tools | Loader, `get_state`, lookahead test |
-| 2 | Replay loop (wires sim output back into snapshots) | Simulator v1, validated against real results; `get_state` merges sim laps for ego; rule-based baseline |
-| 3 | Single-agent baseline | `simulate` tool; expand to 8–10 races |
-| 4 | Race Engineer + Strategist (committed plan) | Telemetry Analyst |
-| 5 | Event-driven routing, send-back (max 2 rounds) | Rival Modeler |
-| 6 | `run_python` sandbox, ablations; replay viewer v1 | Eval harness, metrics |
-| 7 | Replay viewer polish (demo), writeup | Plots, writeup |
+| Wed 2 | Simulator (#26) | `get_state`, sliced by time (#3) |
+| Thu 3 | Replay loop + rule-based baseline | Lookahead test (#4); speed/sector columns (#25), then 6–8 more 2026 races (#27) |
+| Fri 4 | Single agent → 4 agents: routing, send-back (max 2), committed plan | Eval harness (#28), agent-facing `simulate` tool (#29), optimiser baseline (#30) |
+| Sat 5 | `run_python` sandbox + shared function library (#32) | Full eval runs (#31) |
+| Sun 6 | Both ablations | Plots (#31) |
+| Mon 7 | Streamlit viewer: picker, on-demand runs, DNF what-ifs (Q5) | Tyre notebook (#5), report |
+| Tue 8 | Report + presentation together | Report + presentation together |
 
-Weeks 2+ are a draft; reassign as needed.
+Replay loop and eval harness share one loop function (#28).
 
 ## Replay viewer
 
