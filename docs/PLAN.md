@@ -84,9 +84,6 @@ Not in the Must tier: build v1 only once the Must items are done (end of week 5)
 
 Raised but not decided. Decide together, then move the outcome to the decisions log and delete the question here.
 
-### Q2. Loader should take any race (Aidan; #2)
-We want a historical library to browse old races, not just one test race. Write the loader as e.g. `load_race(year, event)` rather than hard-coding Bahrain. No extra work if done from the start.
-
 ### Q5. Viewer race / driver / system picker (Valarie, Mon 7 Dec)
 Dropdowns for race, driver and system, in two layers:
 - **Already run:** drivers with a log in `logs/` replay instantly. Free, since the viewer only reads logs.
@@ -119,4 +116,5 @@ A non-LLM baseline that, each lap, tries every remaining pit lap and compound in
 - 2026-11-18: Race data comes from OpenF1 (#16), built by `python -m data.loader <year> <event>` into `data/races/<race_id>/`, which is committed so nobody needs a data server again (campus, grading, demo day). FastF1 3.9 needs an F1 TV subscription for all timing data (that was the HTTP 401, not the Wi-Fi). Valarie has F1 TV, so FastF1 builds (`--source fastf1`) are used locally to validate new races but never committed, since the repo is public. On 2026 Spielberg the two sources matched on every lap, position, tyre and stint; FastF1 additionally caught 3 pit-lane visits without a tyre change and VSC laps up to the green flag.
 - 2026-11-06: Evaluate only on races after the training cutoff of the model we evaluate with (#18). LLMs may remember earlier races from training data, which the no-lookahead rule can't block. Newer models can have cutoffs well into 2026, so in practice that means late-2026 races; record the evaluation model and its cutoff here once chosen. Development model `openai/gpt-4o-mini` (cutoff around late 2023) can use any 2026 race. First development race: a clean dry 2026 race (Aidan picks; not Austin, whose data has a 1-lap stint on lap 1 and a DNF). Older races are fine for browsing in the library. Stretch: measure LLM memory by comparing old races, old races with names hidden, and 2026 races.
 - 2026-11-06: Agent framework is our own loop (#10): plain Python over the `openai` SDK, growing from `agents/ask.py`. No LangGraph.
+- 2026-12-02: The loader takes any race (Q2, #17): `python -m data.loader <year> <event>` / `load_race(year, event)`, by name or session key, so races build into a browsable library. Committed races start at 2023, where OpenF1 begins; older ones (FastF1 goes back to 2018) can be built locally with F1 TV but are never committed, since the repo is public.
 - TODO: evaluation model and its training cutoff (decides which 2026 races are eligible).
