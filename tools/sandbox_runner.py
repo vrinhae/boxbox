@@ -7,6 +7,7 @@ agent's code. The code sees pandas as pd, numpy as np, and:
     laps          DataFrame, every completed lap so far (all drivers)
     drivers       DataFrame, standings at the current lap
     race_control  DataFrame, messages so far
+    weather       DataFrame, one row per lap so far (air/track temp °C, humidity, rainfall); may be empty
     ego, lap, total_laps
 plus any shared library functions. Setting `result = ...` returns it as JSON;
 printed output comes back too.
@@ -62,6 +63,7 @@ def main() -> None:
         "pd": pd, "np": np,
         "laps": pd.DataFrame(data["laps"]), "drivers": pd.DataFrame(data["drivers"]),
         "race_control": pd.DataFrame(data["race_control"]),
+        "weather": pd.DataFrame(data.get("weather", [])),
         "ego": data["ego"], "lap": data["lap"], "total_laps": data["total_laps"],
     }
     for src in data.get("library", []):          # shared functions, defined before the hook

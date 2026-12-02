@@ -78,6 +78,7 @@ def snapshot_data(snap: LapSnapshot) -> dict:
         "laps": [plain(r) for r in snap.history],
         "drivers": [plain(d) for d in snap.drivers],
         "race_control": [plain(m) for m in snap.race_control],
+        "weather": [plain(w) for w in snap.weather],
     }
 
 

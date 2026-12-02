@@ -98,7 +98,7 @@ CODE_TOOL_SPECS = [
             "description": (
                 "Run Python on the race so far in a sandbox (no network, no files, 10 s). Preloaded: pd, np, "
                 "laps (every completed lap: driver, lap, lap_time, position, compound, tyre_age, stint, pit_in, "
-                "pit_out, track_status, is_accurate), drivers (current standings, gaps, tyres), race_control, "
+                "pit_out, track_status, is_accurate), drivers (current standings, gaps, tyres), race_control, weather (per-lap air/track temp °C, humidity, rainfall; may be empty), "
                 "ego, lap, total_laps, and every library function (see list_functions). Set `result = ...` to "
                 "return a value; printed output comes back too."
             ),

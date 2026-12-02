@@ -36,11 +36,21 @@ def run_id_for(race_id: str, driver: str, system: str, seed: int = 0) -> str:
     return f"{race_id}_{driver}_{system}" + (f"_s{seed}" if seed else "")
 
 
+def read_weather(race_id: str, races_dir: Path | str = Path("data/races")) -> pd.DataFrame | None:
+    """data/races/<race_id>/weather.parquet if the loader wrote one (time, air_temp, track_temp, humidity,
+    rainfall; time in seconds from the race start, like race_control). None for older builds."""
+    path = Path(races_dir) / race_id / "weather.parquet"
+    return pd.read_parquet(path) if path.exists() else None
+
+
 def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic: bool = True,
            reactive_rivals: bool = True, log_dir: Path | str = "logs", run_id: str | None = None,
-           data: tuple[pd.DataFrame, pd.DataFrame, dict] | None = None) -> dict:
+           data: tuple[pd.DataFrame, pd.DataFrame, dict] | None = None,
+           weather: pd.DataFrame | None = None) -> dict:
     """Run one race for one driver and system; returns the result (also logged)."""
     laps, rc, meta = data if data is not None else read_race(race_id)
+    if weather is None and data is None:
+        weather = read_weather(race_id)
     model = fit_race_model(laps, meta, rc)
     penalties = time_penalties(rc)
     sim = RaceSim(model, laps, driver, penalties=penalties, traffic=traffic,
@@ -52,12 +62,12 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
         system.start(run_id=run_id, log_dir=log_dir)
 
     covers_logged = 0
-    snap = build_snapshot(sim.field_laps(), rc, meta, 1, driver)
+    snap = build_snapshot(sim.field_laps(), rc, meta, 1, driver, weather)
     _log_state(snap, race_id, [], **log)
     while sim.lap < sim.total:
         if sim.stopping:      # just did the in-lap: the out-lap follows, nothing to decide
             sim.step()
-            snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver)
+            snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver, weather)
             _log_state(snap, race_id, sim.covers[covers_logged:], **log)
             covers_logged = len(sim.covers)
             continue
@@ -69,7 +79,7 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
         log_event(race_id, sim.lap, "decision", system=system.name, action="box" if decision.box else "stay",
                   compound=decision.compound if decision.box else None, reason=decision.reason, **log)
         sim.step(pit=decision.box, compound=decision.compound)
-        snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver)
+        snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver, weather)
         _log_state(snap, race_id, sim.covers[covers_logged:], **log)
         covers_logged = len(sim.covers)
 

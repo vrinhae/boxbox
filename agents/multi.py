@@ -48,7 +48,8 @@ JSON_ONLY = "Reply with only a JSON object, no other text."
 TELEMETRY = (
     "You are the Telemetry Analyst on an F1 pit wall. Estimate how fast our tyres are wearing, how "
     "sure you are, and whether they are falling off a cliff. <<TOOLS>> "
-    "Be honest about confidence: few laps or noisy times mean low confidence. " + JSON_ONLY +
+    "Be honest about confidence: few laps or noisy times mean low confidence. "
+    "If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. " + JSON_ONLY +
     ' Format: {"wear_s_per_lap": number, "confidence": "low"|"medium"|"high", "cliff": true|false, '
     '"laps_left_on_set": integer estimate before the set is worth changing, "summary": "one sentence"}'
 )
@@ -62,7 +63,7 @@ RIVALS = (
 STRATEGIST = (
     "You are the Strategist on an F1 pit wall. You own Plan A: the remaining planned stops (in-lap "
     "number and tyres to fit) plus contingencies. Most races need one or two stops; a stop costs about "
-    "22 s; a dry race must use two different compounds. <<TOOLS>> "
+    "22 s; a dry race must use two different compounds. If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. <<TOOLS>> "
     "Plans are committed: keep the current plan unless a belief has changed (tyres wearing faster or "
     "slower than planned, a safety car making a stop cheap, a rival threat), and name that belief. "
     "A stop's lap is its in-lap: to box at the end of the next lap, plan a stop on lap current+1. " + JSON_ONLY +

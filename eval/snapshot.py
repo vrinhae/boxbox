@@ -20,7 +20,8 @@ import math
 import numpy as np
 import pandas as pd
 
-from data.schema import Compound, DriverState, LapRecord, LapSnapshot, RaceControlMessage, TrackStatus
+from data.schema import (Compound, DriverState, LapRecord, LapSnapshot, RaceControlMessage, TrackStatus,
+                         WeatherReading)
 
 RETIRED_AFTER_LAPS = 2.0   # a car not seen for this many median laps has retired
 
@@ -43,7 +44,7 @@ def _num(x) -> float | None:
     return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
 
 
-def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, lap: int, ego: str) -> LapSnapshot:
+def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, lap: int, ego: str, weather: pd.DataFrame | None = None) -> LapSnapshot:
     """field: everyone's laps (RaceSim.field_laps()); lap: the ego's last completed lap."""
     mine = field[(field["driver"] == ego) & (field["lap"] == lap)]
     if mine.empty:
@@ -118,8 +119,26 @@ def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, 
         for m in rc.itertuples()
     )
 
+    # Weather up to T, averaged per ego lap (readings before the start count as lap 1).
+    readings = ()
+    if weather is not None and len(weather):
+        w = weather[weather["time"] <= now].copy()
+        w["lap"] = np.clip(np.searchsorted(ego_ends, w["time"].to_numpy(), side="left") + 1, 1, lap)
+        readings = tuple(
+            WeatherReading(lap=int(k), air_temp=_mean(g, "air_temp"), track_temp=_mean(g, "track_temp"),
+                           humidity=_mean(g, "humidity"),
+                           rainfall=bool("rainfall" in g and g["rainfall"].fillna(False).astype(bool).any()))
+            for k, g in w.groupby("lap")
+        )
+
     return LapSnapshot(
         race_id=meta["race_id"], lap=lap, total_laps=int(meta["total_laps"]),
         track_status=_status(mine["track_status"].iloc[0]), ego_driver=ego,
-        drivers=tuple(drivers), history=history, race_control=messages,
+        drivers=tuple(drivers), history=history, race_control=messages, weather=readings,
     )
+
+
+def _mean(g: pd.DataFrame, col: str) -> float | None:
+    if col not in g or g[col].isna().all():
+        return None
+    return round(float(g[col].mean()), 1)

@@ -74,6 +74,17 @@ class RaceControlMessage:
 
 
 @dataclass(frozen=True)
+class WeatherReading:
+    """Conditions on one lap (averaged over the readings during it). Temperatures in °C."""
+
+    lap: int
+    air_temp: float | None
+    track_temp: float | None
+    humidity: float | None = None  # %
+    rainfall: bool = False
+
+
+@dataclass(frozen=True)
 class LapSnapshot:
     """Everything known at the end of `lap`. The only thing agents ever see."""
 
@@ -85,12 +96,14 @@ class LapSnapshot:
     drivers: tuple[DriverState, ...]
     history: tuple[LapRecord, ...] = field(repr=False)  # all laps 1..lap, all drivers
     race_control: tuple[RaceControlMessage, ...] = field(repr=False)
+    weather: tuple[WeatherReading, ...] = field(default=(), repr=False)  # one per lap so far, if known
 
     def __post_init__(self) -> None:
         if not 0 <= self.lap <= self.total_laps:
             raise ValueError(f"lap {self.lap} outside 0..{self.total_laps}")
         future = [r for r in self.history if r.lap > self.lap]
         future += [m for m in self.race_control if m.lap > self.lap]
+        future += [w for w in self.weather if w.lap > self.lap]
         if future:
             raise ValueError(
                 f"lookahead: {len(future)} records after lap {self.lap} in snapshot"

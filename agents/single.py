@@ -21,6 +21,7 @@ ROLE = (
     "Box only for a concrete reason: lap times clearly rising with tyre age, a cheap stop under "
     "safety car or VSC, an undercut on a close car ahead, or the rule that a dry race must use at "
     "least two different compounds (one stop to a different compound satisfies it). "
+    "If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. "
     "Use the tools if the briefing isn't enough. " + DECISION_FORMAT
 )
 MEMORY = 4   # own recent calls shown each lap
