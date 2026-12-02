@@ -108,6 +108,22 @@ A non-LLM baseline that, each lap, tries every remaining pit lap and compound in
 - A fitted formula (base + wear × tyre age + fuel + pit loss) is enough; an ML lap-time model (XGBoost etc.) would overfit 8–10 races and is harder to validate.
 - Valarie: yes. Aidan: ?
 
+### Q7. Evaluation model (both; decide by Thu 3 Dec, before races are built for #27)
+Decides which races are eligible (only races after the model's training cutoff, see the 2026-11-06 decision). Cheap tool-calling options on OpenRouter with a documented cutoff:
+
+| Model | Cutoff | $/M in / out |
+|---|---|---|
+| `openai/gpt-6-luna` | 18 May 2026 | 0.10 / 0.50 |
+| `anthropic/claude-haiku-5.5` | Jun 2026 | 0.10 / 0.50 |
+| `openai/gpt-6.1-terra` | 1 Jun 2026 | 1.00 / 5.00 |
+| `google/gemini-4-hydrogen` | Mar 2026 | 1.50 / 7.50 |
+| `anthropic/claude-sonnet-5.5` | Jun 2026 | 2.00 / 10.00 |
+
+- Full evaluation (~200 runs) is roughly $6 on the two cheapest, $60–120 on the others.
+- Any of them: races from **Silverstone (5 Jul 2026) on** are safe (14 races to Lusail). Spielberg (28 Jun) only with GPT-6 Luna. Budapest is fine with all.
+- DeepSeek V4.1 Flash is cheaper but has no published cutoff, so we couldn't show the races are after it.
+- Valarie's Claude suggests `openai/gpt-6-luna` (cheapest, earliest cutoff so Spielberg stays in, same family as the development model). Valarie: ? Aidan: ?
+
 ## Decisions log
 - 2026-10-15: ~~First race is 2023 Bahrain~~ (replaced 2026-11-06: post-cutoff 2026 races, see below).
 - 2026-10-15: `LapSnapshot` is frozen and rejects records after `lap` on construction.
