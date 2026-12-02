@@ -36,6 +36,13 @@ def get_state(race_id: str, lap: int, ego_driver: str) -> LapSnapshot: ...
 def query_laps(snap: LapSnapshot, driver: str | None = None, last_n: int | None = None) -> list[dict]: ...
 def get_race_control(snap: LapSnapshot) -> list[dict]: ...
 
+# sim/ (Valarie): the race "world". Fitted from the whole race, so agents must never see it.
+model = fit_race_model(laps, meta, race_control)          # sim/model.py
+sim = RaceSim(model, laps, ego_driver, penalties=time_penalties(race_control))
+sim.step(pit=False)                                        # one lap; pit=True, compound="HARD" to box
+sim.field_laps()                                           # everyone's laps so far, ego simulated: get_state slices this
+simulate_laps(model, laps, driver, [Stint("MEDIUM", 18), Stint("HARD", 71)]).race_time  # whole strategy
+
 # tools/jsonl_log.py (Valarie)
 def log_event(race_id: str, lap: int, event: str, *, run_id: str | None = None, **fields) -> None: ...  # writes logs/<run_id>.jsonl; event types: see Replay viewer
 def read_events(path) -> list[dict]: ...
@@ -100,4 +107,9 @@ The viewer only shows races that have been run (it reads `logs/`), so it needs d
 - 2026-11-18: Race data comes from OpenF1 (#16), built by `python -m data.loader <year> <event>` into `data/races/<race_id>/`, which is committed so nobody needs a data server again (campus, grading, demo day). FastF1 3.9 needs an F1 TV subscription for all timing data (that was the HTTP 401, not the Wi-Fi). Valarie has F1 TV, so FastF1 builds (`--source fastf1`) are used locally to validate new races but never committed, since the repo is public. On 2026 Spielberg the two sources matched on every lap, position, tyre and stint; FastF1 additionally caught 3 pit-lane visits without a tyre change and VSC laps up to the green flag.
 - 2026-11-06: Evaluate only on races after the training cutoff of the model we evaluate with (#18). LLMs may remember earlier races from training data, which the no-lookahead rule can't block. Newer models can have cutoffs well into 2026, so in practice that means late-2026 races; record the evaluation model and its cutoff here once chosen. Development model `openai/gpt-4o-mini` (cutoff around late 2023) can use any 2026 race. First development race: a clean dry 2026 race (Aidan picks; not Austin, whose data has a 1-lap stint on lap 1 and a DNF). Older races are fine for browsing in the library. Stretch: measure LLM memory by comparing old races, old races with names hidden, and 2026 races.
 - 2026-11-06: Agent framework is our own loop (#10): plain Python over the `openai` SDK, growing from `agents/ask.py`. No LangGraph.
+- 2026-12-02: Simulator (`sim/`, `python -m sim.validate <race_id>`). Lap time = driver pace + compound offset + wear × tyre age + fuel × laps remaining, fitted per race by least squares; pit loss (~22 s, ~80% on the out-lap) measured from that race's green-flag stops. We trust the fitted compound numbers (option A) even where they look backwards (2026 softs used late, mixed with fuel and track evolution): single numbers drift but race totals come out right, and forcing the usual ordering would only make the numbers look right. Validated by replaying every classified finisher's real strategy: typical error 3–5 s per race, everyone within 1–2 places of the official result.
+- 2026-12-02: Time penalties come from race control and are paid at the driver's next stop after they're given, else added at the flag (the F1 rule). Evaluation scores the official classification (with penalties), not the order cars crossed the line. Drive-throughs and stop-and-gos aren't modelled yet (warns).
+- 2026-12-02: Traffic: the ego can't drive through cars. When it catches one it gets past with a per-race pass chance fitted from real passes (Spielberg 50% at 1.1 s/lap faster, Budapest 1.3 s/lap), which covers how many real passing spots a track has without modelling corners. The ego doesn't hold rivals up.
+- 2026-12-02: Reactive rivals: when the ego pits, a car up to 3 s ahead covers by pulling its next real stop forward to the next lap with 10% chance (real races: 2 of 20). Chances are fixed per seed, rival and lap, so every system faces the same rivals and luck. Off when validating real strategies, since real laps already contain the real reactions.
+- 2026-12-02: Retired drivers (DNF) aren't evaluated (no real result to score against); evaluation uses classified finishers from `results.parquet`. See Q5 for the viewer.
 - TODO: evaluation model and its training cutoff (decides which 2026 races are eligible).
