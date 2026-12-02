@@ -131,6 +131,8 @@ class RaceSim:
             raise ValueError("race is over")
         if pit and compound is None:
             raise ValueError("pit=True needs a compound")
+        if pit and self._next_tyres is not None:
+            raise ValueError("already stopping: the next lap is the out-lap")
         lap, m = self.lap + 1, self.model
         pit = pit and lap < self.total            # no stop on the last lap
         out = self._next_tyres is not None
@@ -266,6 +268,11 @@ class RaceSim:
         self.r_time[:, k] += delta
         self.r_end[:, k] += np.cumsum(delta)
         return True
+
+    @property
+    def stopping(self) -> bool:
+        """True after an in-lap: the next lap is the out-lap, so there's no call to make."""
+        return self._next_tyres is not None
 
     # ---- results -----------------------------------------------------------------
     @property

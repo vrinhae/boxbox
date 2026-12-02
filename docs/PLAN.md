@@ -43,6 +43,13 @@ sim.step(pit=False)                                        # one lap; pit=True, 
 sim.field_laps()                                           # everyone's laps so far, ego simulated: get_state slices this
 simulate_laps(model, laps, driver, [Stint("MEDIUM", 18), Stint("HARD", 71)]).race_time  # whole strategy
 
+# eval/replay.py (Valarie): the loop every system runs in; eval/run.py (#28) calls it
+class System(Protocol):                                   # eval/decision.py
+    name: str
+    def decide(self, snap: LapSnapshot) -> Decision: ... # Decision(box, compound, reason): box = next lap is the in-lap
+replay(race_id, driver, system, *, seed=0) -> dict        # position, race_time, stops, rival_covers; logs decision + lap_state per lap
+# eval/snapshot.py: build_snapshot(field_laps, race_control, meta, lap, ego), interim until get_state (#3)
+
 # tools/jsonl_log.py (Valarie)
 def log_event(race_id: str, lap: int, event: str, *, run_id: str | None = None, **fields) -> None: ...  # writes logs/<run_id>.jsonl; event types: see Replay viewer
 def read_events(path) -> list[dict]: ...
@@ -112,4 +119,6 @@ The viewer only shows races that have been run (it reads `logs/`), so it needs d
 - 2026-12-02: Traffic: the ego can't drive through cars. When it catches one it gets past with a per-race pass chance fitted from real passes (Spielberg 50% at 1.1 s/lap faster, Budapest 1.3 s/lap), which covers how many real passing spots a track has without modelling corners. The ego doesn't hold rivals up.
 - 2026-12-02: Reactive rivals: when the ego pits, a car up to 3 s ahead covers by pulling its next real stop forward to the next lap with 10% chance (real races: 2 of 20). Chances are fixed per seed, rival and lap, so every system faces the same rivals and luck. Off when validating real strategies, since real laps already contain the real reactions.
 - 2026-12-02: Retired drivers (DNF) aren't evaluated (no real result to score against); evaluation uses classified finishers from `results.parquet`. See Q5 for the viewer.
+- 2026-12-02: Snapshots are sliced by time: at the end of the ego's lap N, a rival's lap counts only if it ended by then, and race control likewise, renumbered to the ego's lap it happened on. Everything is also capped at lap N because LapSnapshot rejects later lap numbers, so a leader already on lap N+1 shows at lap N (conservative, never a leak). `eval/snapshot.py` does this until `get_state` (#3) lands.
+- 2026-12-02: Systems are compared with the real strategy replayed through the same simulator (`baselines/real_strategy.py`, `--system real`), not only with the real result, since both then carry the same simulator error.
 - TODO: evaluation model and its training cutoff (decides which 2026 races are eligible).

@@ -1,0 +1,156 @@
+"""Replay loop, interim snapshot builder and baselines, on the synthetic 40-lap race."""
+
+import pandas as pd
+import pytest
+
+from baselines.real_strategy import RealStrategy
+from baselines.rule_based import RuleBased
+from data.schema import Compound
+from eval.decision import Decision
+from eval.replay import replay
+from eval.snapshot import build_snapshot
+from sim.model import fit_race_model
+from sim.simulate import RaceSim, real_strategy, simulate_laps
+from tests.fixtures.synthetic_race import STRATS, TOTAL, synthetic_race
+from tools.jsonl_log import read_events
+
+RC_COLS = ["lap", "time", "category", "flag", "scope", "sector", "driver", "message"]
+
+
+def race(rc_rows=()):
+    laps, meta = synthetic_race()
+    return laps, pd.DataFrame(list(rc_rows), columns=RC_COLS), meta
+
+
+class Always:
+    """Boxes every lap it's asked: checks the loop never asks during a stop."""
+    name = "always"
+
+    def decide(self, snap):
+        return Decision(box=True, compound="HARD", reason="test")
+
+
+# ---- snapshot: lookahead by time -----------------------------------------------------
+
+def test_snapshot_only_has_what_happened_before_the_ego_crossed_the_line():
+    laps, rc, meta = race()
+    ego = laps[laps.lap == 10].sort_values("lap_end").driver.iloc[0]   # leading on lap 10: others finish it later
+    sim = RaceSim(fit_race_model(laps, meta), laps, ego, traffic=False, reactive_rivals=False)
+    for _ in range(9):
+        sim.step()
+    field = sim.field_laps()
+    snap = build_snapshot(field, rc, meta, 10, ego)
+    now = field[(field.driver == ego) & (field.lap == 10)].lap_end.iloc[0]
+    ends = field.set_index(["driver", "lap"]).lap_end
+    assert all(ends[(r.driver, r.lap)] <= now + 1e-9 for r in snap.history)
+    assert max(r.lap for r in snap.history) == 10                       # capped at the ego's lap
+    # Someone slower hasn't finished lap 10 yet, so their lap 10 isn't in the snapshot.
+    slower = [d for d in STRATS if ends[(d, 10)] > now]
+    assert slower and all(r.lap < 10 for r in snap.history if r.driver in slower)
+
+
+def test_race_control_is_sliced_by_time_and_renumbered_to_the_ego_lap():
+    laps, _, meta = race()
+    m = fit_race_model(laps, meta)
+    sim = RaceSim(m, laps, "DDD", reactive_rivals=False)
+    for _ in range(9):
+        sim.step()
+    field = sim.field_laps()
+    now = field[(field.driver == "DDD") & (field.lap == 10)].lap_end.iloc[0]
+    rc = pd.DataFrame([
+        dict(lap=11, time=now - 0.1, category="Flag", flag="YELLOW", message="YELLOW IN SECTOR 3"),  # leader's lap 11
+        dict(lap=11, time=now + 5.0, category="SafetyCar", flag=None, message="SAFETY CAR DEPLOYED"),  # future
+    ], columns=RC_COLS)
+    snap = build_snapshot(field, rc, meta, 10, "DDD")
+    assert [(r.lap, r.message) for r in snap.race_control] == [(10, "YELLOW IN SECTOR 3")]
+
+
+def test_snapshot_order_and_gaps():
+    laps, rc, meta = race()
+    sim = RaceSim(fit_race_model(laps, meta), laps, "AAA", reactive_rivals=False)
+    for _ in range(4):
+        sim.step()
+    snap = build_snapshot(sim.field_laps(), rc, meta, 5, "AAA")
+    pos = [d.position for d in snap.drivers]
+    assert pos == sorted(pos) and pos[0] == 1 and snap.drivers[0].gap_to_leader == 0.0
+    for a, b in zip(snap.drivers, snap.drivers[1:]):
+        if b.gap_ahead is not None:
+            assert b.gap_ahead >= 0 and a.gap_behind == b.gap_ahead
+
+
+# ---- replay loop ---------------------------------------------------------------------
+
+def test_real_strategy_through_the_loop_matches_the_simulator(tmp_path):
+    laps, rc, meta = race()
+    m = fit_race_model(laps, meta)
+    for d in STRATS:
+        r = replay("synthetic", d, RealStrategy(laps, d), data=(laps, rc, meta), log_dir=tmp_path, seed=3)
+        direct = simulate_laps(m, laps, d, real_strategy(laps, d), seed=3)
+        lap1 = laps[(laps.driver == d) & (laps.lap == 1)].lap_end.iloc[0]
+        assert r["race_time"] == pytest.approx(lap1 + direct.race_time)
+        assert r["stops"] == [st.end_lap for st in real_strategy(laps, d)[:-1]]
+
+
+def test_log_has_a_decision_and_state_every_lap_and_reruns_replace_it(tmp_path):
+    laps, rc, meta = race()
+    for _ in range(2):
+        r = replay("synthetic", "AAA", RuleBased(), data=(laps, rc, meta), log_dir=tmp_path)
+    events = read_events(tmp_path / f"{r['run_id']}.jsonl")
+    states = [e for e in events if e["event"] == "lap_state"]
+    decisions = [e for e in events if e["event"] == "decision"]
+    assert [e["lap"] for e in states if not e.get("final")] == list(range(1, TOTAL + 1))
+    assert states[-1]["final"] and states[-1]["result"]["position"] == r["position"]
+    assert len(decisions) == TOTAL - 1 - len(r["stops"])        # no call on out-laps
+    assert all(e["reason"] for e in decisions)
+
+
+def test_loop_never_asks_during_a_stop(tmp_path):
+    laps, rc, meta = race()
+    r = replay("synthetic", "AAA", Always(), data=(laps, rc, meta), log_dir=tmp_path)
+    assert r["stops"] == list(range(2, TOTAL, 2))                # box, out-lap, box, out-lap...
+
+
+def test_unknown_compound_is_refused(tmp_path):
+    class Wets:
+        name = "wets"
+
+        def decide(self, snap):
+            return Decision(box=True, compound="WET")
+
+    laps, rc, meta = race()
+    with pytest.raises(ValueError, match="WET"):
+        replay("synthetic", "AAA", Wets(), data=(laps, rc, meta), log_dir=tmp_path)
+
+
+# ---- rule-based baseline -------------------------------------------------------------
+
+def test_rule_based_runs_a_legal_race(tmp_path):
+    laps, rc, meta = race()
+    for d in STRATS:
+        r = replay("synthetic", d, RuleBased(), data=(laps, rc, meta), log_dir=tmp_path)
+        events = read_events(tmp_path / f"{r['run_id']}.jsonl")
+        last = [e for e in events if e["event"] == "lap_state" and not e.get("final")][-1]
+        me = next(o for o in last["order"] if o["driver"] == d)
+        assert 1 <= len(r["stops"]) <= 3
+        assert all(s <= TOTAL - 3 for s in r["stops"])           # no stop in the last laps
+        assert me["pit_stops"] == len(r["stops"])
+
+
+def test_rule_based_boxes_under_safety_car_on_old_tyres(tmp_path):
+    laps, meta = synthetic_race(sc_laps=(15, 16))
+    rc = pd.DataFrame(columns=RC_COLS)
+    r = replay("synthetic", "CCC", RuleBased(), data=(laps, rc, meta), log_dir=tmp_path)
+    assert r["stops"][0] == 16                                   # decided at the end of SC lap 15
+
+
+def test_rule_based_two_compound_rule():
+    rb = RuleBased()
+
+    class Snap:  # just the fields RuleBased reads
+        total_laps, laps_remaining, lap = 40, 5, 35
+        track_status = "GREEN"
+        ego = type("E", (), dict(compound=Compound.HARD, tyre_age=12, compounds_used=(Compound.HARD,)))()
+        history = [type("R", (), dict(compound=c))() for c in (Compound.HARD, Compound.MEDIUM, Compound.SOFT)]
+
+    d = rb.decide(Snap())
+    assert d.box and d.compound in ("SOFT", "MEDIUM") and "two-compound" in d.reason

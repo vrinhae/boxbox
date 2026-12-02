@@ -21,8 +21,9 @@ PIT_IN_LAPS = {"HAM": [12]}
 
 # compound: (offset vs soft in s, wear in s per lap of tyre age)
 TYRES = {Compound.SOFT: (0.0, 0.08), Compound.HARD: (0.6, 0.03)}
-PIT_LOSS = 21.5      # added to the in-lap
-OUT_LAP_LOSS = 1.5   # cold tyres on the out-lap
+PIT_LOSS = 21.5      # total time a stop costs, split like real 2026 data:
+PIT_IN_SHARE = 0.2   # ~20% on the in-lap (pit entry), the rest on the out-lap,
+OUT_LAP_LOSS = 1.5   # since the timing line is before the pit box; plus cold tyres
 YELLOW_LOSS = 0.7
 YELLOW_LAPS = {8}
 
@@ -49,8 +50,8 @@ def _build_race() -> list[LapRecord]:
             offset, wear = TYRES[compound]
             t = BASE_PACE[d] + offset + wear * age - 0.05 * n
             t += (2.5 + 0.4 * grid) if n == 1 else 0       # standing start
-            t += PIT_LOSS if pit_in else 0
-            t += OUT_LAP_LOSS if pit_out else 0
+            t += PIT_LOSS * PIT_IN_SHARE if pit_in else 0
+            t += PIT_LOSS * (1 - PIT_IN_SHARE) + OUT_LAP_LOSS if pit_out else 0
             t += YELLOW_LOSS if status is TrackStatus.YELLOW else 0
             raw.append((d, n, round(t, 3), compound, age, stint, pit_in, pit_out, status))
 
