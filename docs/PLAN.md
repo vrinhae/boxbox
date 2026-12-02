@@ -90,9 +90,14 @@ We want a historical library to browse old races, not just one test race. Write 
 ### Q5. Viewer race / driver / system picker (Valarie, Mon 7 Dec)
 Dropdowns for race, driver and system, in two layers:
 - **Already run:** drivers with a log in `logs/` replay instantly. Free, since the viewer only reads logs.
-- **Not run yet:** the driver dropdown lists every finisher; for one without a log, a **"Run this driver"** button starts the replay in the background (same code as `python -m eval.run --race ... --driver ... --system ...`), shows progress, and writes a log so it's instant next time. Costs real LLM calls and needs `OPENROUTER_API_KEY` on the machine running the viewer.
+- **Not run yet:** the driver dropdown lists every driver; for one without a log, a **"Run this driver"** button starts the replay in the background (same code as `python -m eval.run --race ... --driver ... --system ...`), shows progress, and writes a log so it's instant next time. Costs real LLM calls and needs `OPENROUTER_API_KEY` on the machine running the viewer.
 - Drivers the simulator can't model reliably (too few clean laps, e.g. BOT at 2026 Spielberg) are shown greyed out.
-- Drivers who retired (DNF) after enough laps are allowed as a **what-if**, labelled e.g. "real car retired on lap 55, simulated to the flag" (the simulated car never breaks down). They're never in evaluation: there's no real result to score against, so eval uses classified finishers only.
+- Drivers who retired (DNF) are never in evaluation (no real result to score against; eval uses classified finishers only), but can be watched as a **what-if** in the viewer. What the user sees:
+  - **Driver dropdown:** `PIA (DNF lap 55, what-if)`. Drivers out too early to model are greyed out with the reason, e.g. `BOT (DNF lap 2, too few laps)`.
+  - **Banner** above the replay: "PIA's real car retired on lap 55. This run carries on to the flag as if it hadn't (the simulator's car never breaks down). Not part of the evaluation."
+  - **Strategy timeline:** the real strategy bar stops at lap 55 with a DNF marker; the agents' bar runs to the end.
+  - **Race order and gap chart:** normal up to lap 55; after that the driver's row is tagged "what-if", since there's no real car to compare with.
+  - **Result:** the simulated finishing position and time, next to "real result: DNF" instead of a time gained or lost. Compare runs still works between systems (e.g. multi-agent vs rule-based on the same what-if).
 - `run_id` encodes race, driver and system, e.g. `2026_spielberg_LEC_multi_agent`.
 - For the presentation, pre-run the drivers to show so the demo doesn't depend on the API or Wi-Fi.
 - Valarie: yes. Aidan: ?
