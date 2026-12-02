@@ -1,0 +1,309 @@
+"""Multi-agent system: a Race Engineer coordinating three specialists around a committed plan.
+
+Each lap (box = next lap is the in-lap):
+1. Code checks for triggers (safety car, a nearby rival pitting, a planned stop
+   coming up, a pace drop, a car moving into undercut range, a check-in every
+   HEARTBEAT laps, a plan that has gone out of date). No trigger: follow Plan A with
+   no LLM call at all. That's event-driven routing; routing="fixed" consults
+   every agent every lap instead (the ablation).
+2. Route: the Race Engineer calls only the specialists those triggers need:
+   - Telemetry Analyst: tyre wear on our set, confidence, cliff (tools: stint_pace, query_laps)
+   - Rival Modeler: chance each nearby car pits soon, undercut/overcut threats
+     (tools: rival_summary, query_laps, get_race_control)
+3. Strategist: keeps Plan A (planned stops) plus contingencies and may change it
+   only by naming the belief that changed; otherwise the plan stands (tools:
+   pit_loss_seen, stint_pace, rival_summary).
+4. Race Engineer reviews the proposal: accept, or send it back with a question
+   (at most MAX_SEND_BACK times), then makes the final call. It runs no tools or code.
+
+Logs: route (triggers, agents), agent_msg (with negotiation round), tool_call, plan
+(whenever Plan A is set or revised), decision (from the replay loop).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from agents.ask import ask
+from agents.briefing import DRY, briefing
+from data.schema import LapSnapshot, TrackStatus
+from eval.decision import Decision
+from tools.jsonl_log import log_event
+
+HEARTBEAT = 5          # laps between routine check-ins
+STOP_WARNING = 2       # laps before a planned stop to confirm it
+PACE_DROP_S = 0.7      # last clean lap this much slower than our recent median
+UNDERCUT_GAP_S = 1.5   # a car this close ahead or behind is in undercut range...
+UNDERCUT_CLEAR_S = 2.5  # ...and it only counts as news if the gap was above this before (gaps wobble)
+MAX_SEND_BACK = 2
+NEUTRAL = (TrackStatus.SC, TrackStatus.VSC, TrackStatus.RED)
+
+JSON_ONLY = "Reply with only a JSON object, no other text."
+
+TELEMETRY = (
+    "You are the Telemetry Analyst on an F1 pit wall. Estimate how fast our tyres are wearing, how "
+    "sure you are, and whether they are falling off a cliff. Use stint_pace (and query_laps if needed). "
+    "Be honest about confidence: few laps or noisy times mean low confidence. " + JSON_ONLY +
+    ' Format: {"wear_s_per_lap": number, "confidence": "low"|"medium"|"high", "cliff": true|false, '
+    '"laps_left_on_set": integer estimate before the set is worth changing, "summary": "one sentence"}'
+)
+RIVALS = (
+    "You are the Rival Modeler on an F1 pit wall. For the cars near us, estimate the chance each pits "
+    "in the next 3 laps and whether it threatens us with an undercut (it pits first and gains on new "
+    "tyres) or overcut. Use rival_summary (and query_laps, get_race_control if needed). " + JSON_ONLY +
+    ' Format: {"threats": [{"driver": "XXX", "p_pit_next_3_laps": 0-1, "threat": "undercut"|"overcut"|"none", '
+    '"note": "short"}], "summary": "one sentence"}'
+)
+STRATEGIST = (
+    "You are the Strategist on an F1 pit wall. You own Plan A: the remaining planned stops (in-lap "
+    "number and tyres to fit) plus contingencies. Most races need one or two stops; a stop costs about "
+    "22 s (pit_loss_seen gives this race's figure); a dry race must use two different compounds. "
+    "Plans are committed: keep the current plan unless a belief has changed (tyres wearing faster or "
+    "slower than planned, a safety car making a stop cheap, a rival threat), and name that belief. "
+    "A stop's lap is its in-lap: to box at the end of the next lap, plan a stop on lap current+1. " + JSON_ONLY +
+    ' Format: {"keep_plan": true|false, "belief_change": "what changed, empty if keeping", '
+    '"stops": [{"lap": integer, "compound": "SOFT"|"MEDIUM"|"HARD"}], "contingencies": ["if X then Y"], '
+    '"reason": "one sentence"}'
+)
+ENGINEER = (
+    "You are the Race Engineer, in charge of the pit wall. The Strategist proposes Plan A; you check it "
+    "against the specialists' reports and make the final call for this lap. If something doesn't add up, "
+    "send it back with one specific question (you can do this at most twice). Box means pit at the end "
+    "of the next lap. " + JSON_ONLY +
+    ' Format: {"verdict": "accept"|"send_back", "question": "only when sending back", '
+    '"action": "box"|"stay", "compound": "SOFT"|"MEDIUM"|"HARD" (only when boxing), "reason": "one sentence"}'
+)
+
+
+def parse_json(text: str | None) -> dict | None:
+    m = re.search(r"\{.*\}", text or "", re.S)
+    try:
+        data = json.loads(m.group(0)) if m else None
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@dataclass
+class Plan:
+    stops: list[dict] = field(default_factory=list)       # [{"lap": in-lap, "compound": "HARD"}]
+    contingencies: list[str] = field(default_factory=list)
+    made_on_lap: int = 0
+    reason: str = ""
+
+    def due(self, lap: int) -> dict | None:
+        """The stop whose in-lap is the next lap, i.e. box now."""
+        return next((s for s in self.stops if s["lap"] == lap + 1), None)
+
+    def text(self) -> str:
+        stops = ", ".join(f"in-lap {s['lap']} -> {s['compound']}" for s in self.stops) or "no more stops"
+        cont = "; ".join(self.contingencies) or "none"
+        return f"Plan A (set on lap {self.made_on_lap}): {stops}. Contingencies: {cont}."
+
+
+class MultiAgent:
+    def __init__(self, *, client=None, model: str | None = None, routing: str = "event",
+                 max_send_back: int = MAX_SEND_BACK):
+        if routing not in ("event", "fixed"):
+            raise ValueError("routing must be 'event' or 'fixed'")
+        self.client, self.model, self.routing, self.max_send_back = client, model, routing, max_send_back
+        self.name = "multi_agent" if routing == "event" else "multi_agent_fixed"
+        self.run_id: str | None = None
+        self.log_dir: Path | str = "logs"
+        self.plan: Plan | None = None
+        self.last_routed = 0
+        self.prev: LapSnapshot | None = None
+        self.planned_done: set[int] = set()     # in-laps of stops taken because Plan A said so
+        self.close: dict[str, str | None] = {"ahead": None, "behind": None}   # car we last alerted on, per side
+
+    def start(self, *, run_id: str, log_dir: Path | str) -> None:
+        self.run_id, self.log_dir = run_id, log_dir
+
+    # ---- each lap ------------------------------------------------------------------
+    def decide(self, snap: LapSnapshot) -> Decision:
+        triggers = self._triggers(snap)
+        self.prev = snap
+        if not triggers:
+            due = self.plan.due(snap.lap) if self.plan else None
+            if due:
+                self._take_stop(snap.lap + 1, planned=True)
+                return Decision(box=True, compound=due["compound"], reason=f"Plan A: planned stop ({self.plan.reason})")
+            return Decision(reason="Plan A: no stop due and nothing has changed")
+
+        agents = self._route(triggers)
+        self._log("route", snap, triggers=triggers, agents=agents + ["Strategist", "Race Engineer"])
+        self.last_routed = snap.lap
+        # The specialists don't depend on each other: ask them at the same time.
+        jobs = {"Telemetry Analyst": (TELEMETRY, ["stint_pace", "query_laps"]),
+                "Rival Modeler": (RIVALS, ["rival_summary", "query_laps", "get_race_control"])}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {a: pool.submit(self._specialist, a, jobs[a][0], snap, jobs[a][1]) for a in agents if a in jobs}
+            reports = {a: f.result() for a, f in futures.items()}
+
+        feedback, proposal, verdict = None, None, None
+        for rnd in range(1, self.max_send_back + 2):
+            proposal = self._strategist(snap, triggers, reports, feedback, rnd)
+            verdict = self._engineer(snap, triggers, reports, proposal, rnd)
+            if verdict.get("verdict") != "send_back" or rnd > self.max_send_back:
+                break
+            feedback = str(verdict.get("question") or "please justify the plan")
+
+        self._adopt(snap, proposal)
+        return self._final(snap, verdict)
+
+    # ---- routing -------------------------------------------------------------------
+    def _triggers(self, snap: LapSnapshot) -> list[str]:
+        if self.routing == "fixed":
+            return ["fixed routing: every lap"]
+        t = []
+        me = snap.ego
+        if self.plan is None:
+            t.append("no plan yet")
+        else:
+            if any(s["lap"] <= snap.lap for s in self.plan.stops):
+                t.append("plan out of date: a planned stop was not taken")
+            nxt = min((s["lap"] for s in self.plan.stops), default=None)
+            if nxt is not None and nxt - (snap.lap + 1) == STOP_WARNING:
+                t.append(f"planned stop in {STOP_WARNING} laps: confirm")
+            mine = snap.laps_for(me.driver)
+            if mine and mine[-1].pit_out and mine[-1].lap - 1 not in self.planned_done:
+                t.append("we just made an unplanned stop: update the plan")
+        prev_status = self.prev.track_status if self.prev else TrackStatus.GREEN
+        if snap.track_status in NEUTRAL and snap.track_status != prev_status:
+            t.append(f"{snap.track_status.value} deployed")
+        nearby = self._nearby(snap)
+        pitted = [r.driver for r in snap.history if r.lap == snap.lap and r.pit_in and r.driver in nearby]
+        if pitted:
+            t.append(f"nearby rival pitted: {', '.join(pitted)}")
+        clean = [r.lap_time for r in snap.laps_for(me.driver) if r.is_accurate and r.lap_time]
+        if len(clean) >= 6 and clean[-1] > sorted(clean[-6:-1])[2] + PACE_DROP_S:
+            t.append(f"pace drop: last lap {clean[-1] - sorted(clean[-6:-1])[2]:.1f} s off our recent pace")
+        t += self._undercut_range(snap)
+        used = {c for c in me.compounds_used if c in DRY}
+        if len(used) < 2 and snap.laps_remaining <= 8 and not (self.plan and self.plan.stops):
+            t.append("two-compound rule not met and no stop planned")
+        if not t and snap.lap - self.last_routed >= HEARTBEAT:
+            t.append("routine check-in")
+        return t
+
+    def _undercut_range(self, snap: LapSnapshot) -> list[str]:
+        """A car newly within UNDERCUT_GAP_S: a different car than last time, or one that had
+        dropped back beyond UNDERCUT_CLEAR_S. Gap noise around the threshold doesn't re-trigger."""
+        out = []
+        running = [d for d in snap.drivers if not d.retired and d.position is not None]
+        i = next(k for k, d in enumerate(running) if d.driver == snap.ego_driver)
+        me = running[i]
+        for side, gap, other in (("ahead", me.gap_ahead, running[i - 1] if i else None),
+                                 ("behind", me.gap_behind, running[i + 1] if i + 1 < len(running) else None)):
+            if gap is None or other is None:
+                continue
+            if gap > UNDERCUT_CLEAR_S and self.close[side] == other.driver:
+                self.close[side] = None                     # cleared: next time it closes in is news
+            elif gap < UNDERCUT_GAP_S and self.close[side] != other.driver:
+                self.close[side] = other.driver
+                out.append(f"car {side} ({other.driver}) now within {UNDERCUT_GAP_S} s (undercut range)")
+        return out
+
+    def _route(self, triggers: list[str]) -> list[str]:
+        """Which specialists each trigger needs (the Strategist and Race Engineer always take part)."""
+        agents = set()
+        for tr in triggers:
+            if tr.startswith(("no plan", "fixed", "routine", "planned stop", "plan out of date", "we just")):
+                agents |= {"Telemetry Analyst", "Rival Modeler"}
+            elif tr.startswith(("pace drop",)):
+                agents.add("Telemetry Analyst")
+            elif tr.startswith(("nearby rival", "car ahead", "car behind", "SC", "VSC", "RED")):
+                agents.add("Rival Modeler")
+        return sorted(agents)
+
+    def _nearby(self, snap: LapSnapshot, window: int = 3) -> set[str]:
+        running = [d.driver for d in snap.drivers if not d.retired and d.position is not None]
+        i = running.index(snap.ego_driver)
+        return set(running[max(0, i - window): i + window + 1]) - {snap.ego_driver}
+
+    # ---- agents --------------------------------------------------------------------
+    def _ask(self, agent: str, role: str, prompt: str, snap: LapSnapshot, tools: list[str], rnd: int) -> dict:
+        text = ask(prompt, snap, client=self.client, model=self.model, agent=agent, run_id=self.run_id,
+                   log_dir=self.log_dir, max_rounds=3, system=role, tools=tools,
+                   log_fields={"negotiation_round": rnd})
+        data = parse_json(text)
+        return data if data is not None else {"error": f"unparseable reply: {(text or '')[:120]}"}
+
+    def _specialist(self, agent: str, role: str, snap: LapSnapshot, tools: list[str]) -> dict:
+        return self._ask(agent, role, briefing(snap) + "\n\nYour report:", snap, tools, 1)
+
+    def _context(self, snap, triggers, reports) -> str:
+        parts = [briefing(snap), "", "Why we're talking this lap: " + "; ".join(triggers),
+                 self.plan.text() if self.plan else "There is no Plan A yet: make one."]
+        for name, rep in reports.items():
+            parts.append(f"{name} report: {json.dumps(rep)}")
+        return "\n".join(parts)
+
+    def _strategist(self, snap, triggers, reports, feedback, rnd) -> dict:
+        prompt = self._context(snap, triggers, reports)
+        if feedback:
+            prompt += f"\nThe Race Engineer sent your proposal back: {feedback}"
+        prompt += f"\n\nCurrent lap is {snap.lap}. Your proposal:"
+        return self._ask("Strategist", STRATEGIST, prompt, snap, ["pit_loss_seen", "stint_pace", "rival_summary"], rnd)
+
+    def _engineer(self, snap, triggers, reports, proposal, rnd) -> dict:
+        prompt = self._context(snap, triggers, reports) + f"\nStrategist proposal (round {rnd}): {json.dumps(proposal)}"
+        if rnd > self.max_send_back:
+            prompt += "\nYou can't send it back again: make the final call."
+        prompt += "\n\nYour verdict and call for this lap:"
+        return self._ask("Race Engineer", ENGINEER, prompt, snap, [], rnd)
+
+    # ---- plan and final call -------------------------------------------------------
+    def _adopt(self, snap: LapSnapshot, proposal: dict | None) -> None:
+        """Take the Strategist's plan if it's new, or revised with a stated belief change."""
+        if not proposal or "error" in proposal:
+            return
+        stops = []
+        for s in proposal.get("stops") or []:
+            try:
+                lap, comp = int(s["lap"]), str(s["compound"]).upper()
+            except (KeyError, TypeError, ValueError):
+                continue
+            if snap.lap < lap < snap.total_laps and comp in {c.value for c in DRY}:
+                stops.append({"lap": lap, "compound": comp})
+        new = self.plan is None or any(s["lap"] <= snap.lap for s in self.plan.stops)
+        revise = not proposal.get("keep_plan", True) and str(proposal.get("belief_change", "")).strip()
+        if not (new or revise):
+            return                                               # committed: no stated reason, no change
+        old = self.plan
+        self.plan = Plan(sorted(stops, key=lambda s: s["lap"]), [str(c) for c in proposal.get("contingencies") or []],
+                         snap.lap, str(proposal.get("belief_change") or proposal.get("reason") or "")[:200])
+        self._log("plan", snap, plan_a=self.plan.stops, contingencies=self.plan.contingencies,
+                  reason=self.plan.reason, revised=old is not None)
+
+    def _final(self, snap: LapSnapshot, verdict: dict | None) -> Decision:
+        verdict = verdict or {}
+        reason = str(verdict.get("reason") or "")[:300]
+        allowed = {r.compound.value for r in snap.history if r.compound in DRY}
+        if str(verdict.get("action", "")).lower() == "box":
+            comp = str(verdict.get("compound") or (self.plan.due(snap.lap) or {}).get("compound") or "").upper()
+            if comp in allowed:
+                due = self.plan.due(snap.lap) if self.plan else None
+                self._take_stop(snap.lap + 1, planned=bool(due and due["compound"] == comp))
+                return Decision(box=True, compound=comp, reason=reason or "Race Engineer: box")
+            return Decision(reason=f"Race Engineer asked to box for {comp or 'no compound'}, not available: staying out")
+        if "error" in verdict or not verdict:
+            due = self.plan.due(snap.lap) if self.plan else None
+            if due:   # engineer unusable: the committed plan still stands
+                self._take_stop(snap.lap + 1, planned=True)
+                return Decision(box=True, compound=due["compound"], reason="Plan A (no usable engineer reply)")
+        return Decision(reason=reason or "Race Engineer: stay out")
+
+    def _take_stop(self, in_lap: int, *, planned: bool) -> None:
+        """Remove the stop from Plan A; an unplanned one makes the next routed lap replan."""
+        if planned:
+            self.planned_done.add(in_lap)
+        if self.plan is not None:
+            self.plan.stops = [s for s in self.plan.stops if s["lap"] != in_lap]
+
+    def _log(self, event: str, snap: LapSnapshot, **fields) -> None:
+        log_event(snap.race_id, snap.lap, event, run_id=self.run_id, log_dir=self.log_dir, system=self.name, **fields)

@@ -109,6 +109,7 @@ SYSTEMS = {
     "rule_based": "baselines.rule_based:RuleBased",
     "real": "baselines.real_strategy:RealStrategy",
     "single_agent": "agents.single:SingleAgent",
+    "multi_agent": "agents.multi:MultiAgent",
 }
 
 
@@ -123,8 +124,9 @@ def main() -> None:
     p.add_argument("driver")
     p.add_argument("system", choices=sorted(SYSTEMS))
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--routing", choices=["event", "fixed"], default="event", help="multi_agent only")
     a = p.parse_args()
-    kw = {}
+    kw = {"routing": a.routing} if a.system == "multi_agent" else {}
     if a.system == "real":
         laps, rc, meta = read_race(a.race_id)
         kw = dict(laps=laps, driver=a.driver)

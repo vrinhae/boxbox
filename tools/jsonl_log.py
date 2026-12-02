@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -20,6 +21,10 @@ from typing import Any
 EVENT_TYPES = frozenset({"lap_state", "route", "agent_msg", "tool_call", "plan", "decision"})
 
 DEFAULT_LOG_DIR = Path("logs")
+
+# Agents may log from several threads at once (specialists run in parallel); one lock keeps
+# every event on its own line.
+_WRITE_LOCK = threading.Lock()
 
 # Keys log_event fills in itself; a caller's **fields must not overwrite them.
 _RESERVED = {"timestamp", "run_id", "race_id", "lap", "event"}
@@ -63,7 +68,7 @@ def log_event(
     # default= handles anything json can't encode natively, so a logging call
     # never crashes a race replay.
     line = json.dumps(record, default=_to_jsonable, ensure_ascii=False)
-    with path.open("a", encoding="utf-8") as f:
+    with _WRITE_LOCK, path.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 

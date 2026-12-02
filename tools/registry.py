@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from data.schema import LapSnapshot
 from tools.jsonl_log import DEFAULT_LOG_DIR, log_event
+from tools.analysis import pit_loss_seen, rival_summary, stint_pace
 from tools.query import get_race_control, query_laps
 
 TOOL_SPECS = [
@@ -44,7 +45,53 @@ TOOL_SPECS = [
     },
 ]
 
-_TOOLS: dict[str, Callable[..., Any]] = {"query_laps": query_laps, "get_race_control": get_race_control}
+TOOL_SPECS += [
+    {
+        "type": "function",
+        "function": {
+            "name": "stint_pace",
+            "description": (
+                "Tyre wear on a driver's current stint from clean laps so far: seconds lost per lap of tyre "
+                "age (fuel-corrected), its standard error and confidence, lap-time noise, and whether the "
+                "last 3 laps fall off the trend (a cliff)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"driver": {"type": "string", "description": "Three-letter code. Omit for us."}},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rival_summary",
+            "description": (
+                "Cars within a few places of us: gap to us (negative = ahead), tyres, tyre age, stops, recent "
+                "pace vs ours (negative = faster), and how far past this race's typical stint length they are."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"window": {"type": "integer", "minimum": 1, "maximum": 10,
+                                          "description": "Places either side (default 4)."}},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pit_loss_seen",
+            "description": "Median time green-flag pit stops have cost in this race so far.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+]
+
+_TOOLS: dict[str, Callable[..., Any]] = {
+    "query_laps": query_laps, "get_race_control": get_race_control,
+    "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
+}
 
 
 def run_tool(
