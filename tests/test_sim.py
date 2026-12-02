@@ -17,7 +17,7 @@ from tests.fixtures.synthetic_race import BASE, FUEL, IN_SHARE, OFFSET, PIT_LOSS
 
 def isolated(*args, **kw):
     """The ego alone: no traffic, no reacting rivals. For exact checks of the lap-time maths."""
-    return simulate_laps(*args, traffic=False, reactive_rivals=False, **kw)
+    return simulate_laps(*args, traffic=False, reactive_rivals=False, lap_noise=0.0, **kw)
 
 
 def test_fit_recovers_known_parameters():
@@ -183,7 +183,7 @@ def two_car_race(ego_pace=80.0, rival_pace=80.5, ego_behind=0.6, laps_n=10, riva
 
 def test_ego_stuck_behind_a_car_it_cant_pass():
     model, laps = two_car_race(ego_pace=80.0, rival_pace=80.5)      # 0.5 s/lap faster: not enough
-    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0.0)
     riv = laps[laps.driver == "RIV"].set_index("lap")["lap_end"]
     ego = res.laps.set_index("lap")
     for lap in range(2, 11):
@@ -193,21 +193,21 @@ def test_ego_stuck_behind_a_car_it_cant_pass():
 
 def test_ego_passes_a_clearly_slower_car():
     model, laps = two_car_race(ego_pace=80.0, rival_pace=81.0, ego_behind=1.6)  # 1 s/lap faster: passes
-    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0.0)
     assert res.laps["traffic"].sum() == pytest.approx(simmod.PASS_COST)    # one pass, then free air
     assert res.race_time == pytest.approx(9 * 80.0 + simmod.PASS_COST)
 
 
 def test_no_traffic_lets_the_ego_drive_through():
     model, laps = two_car_race(ego_pace=80.0, rival_pace=80.5)
-    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], traffic=False, reactive_rivals=False)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], traffic=False, reactive_rivals=False, lap_noise=0.0)
     assert res.race_time == pytest.approx(9 * 80.0)
 
 
 def test_rival_ahead_covers_the_ego_stop(monkeypatch):
     monkeypatch.setattr(simmod, "COVER_PROB", 1.0)
     model, laps = two_car_race(ego_pace=80.5, rival_pace=80.5, ego_behind=1.0, laps_n=20, rival_stop=10)
-    sim = RaceSim(model, laps, "EGO", traffic=False)
+    sim = RaceSim(model, laps, "EGO", traffic=False, lap_noise=0.0)
     for _ in range(4):
         sim.step()
     sim.step(pit=True, compound="HARD")                                # ego in-lap 6
@@ -222,12 +222,12 @@ def test_rival_ahead_covers_the_ego_stop(monkeypatch):
 def test_no_cover_when_rival_stop_is_far_off_or_chance_says_no(monkeypatch):
     model, laps = two_car_race(ego_pace=80.5, rival_pace=80.5, ego_behind=1.0, laps_n=30, rival_stop=25)
     monkeypatch.setattr(simmod, "COVER_PROB", 1.0)
-    sim = RaceSim(model, laps, "EGO", traffic=False)
+    sim = RaceSim(model, laps, "EGO", traffic=False, lap_noise=0.0)
     sim.step(pit=True, compound="HARD")                                # lap 2; rival's stop is 23 laps later
     assert sim.covers == []
     monkeypatch.setattr(simmod, "COVER_PROB", 0.0)
     model, laps = two_car_race(ego_pace=80.5, rival_pace=80.5, ego_behind=1.0, laps_n=20, rival_stop=10)
-    sim = RaceSim(model, laps, "EGO", traffic=False)
+    sim = RaceSim(model, laps, "EGO", traffic=False, lap_noise=0.0)
     sim.step(pit=True, compound="HARD")
     assert sim.covers == []
 
@@ -292,3 +292,16 @@ def test_field_laps_put_the_simulated_ego_in_the_order():
     assert field["lap"].max() == 6                                     # nothing past the current lap
     lap6 = field[field.lap == 6].set_index("driver")
     assert lap6.loc["EGO", "position"] == 1 and lap6.loc["RIV", "position"] == 2
+
+
+def test_lap_noise_is_seeded_and_about_the_right_size():
+    laps, meta = synthetic_race(noise=0)
+    m = fit_race_model(laps, meta)
+    strat = [Stint("MEDIUM", 18), Stint("HARD", 40)]
+    run = lambda seed, noise: simulate_laps(m, laps, "AAA", strat, traffic=False, reactive_rivals=False,  # noqa: E731
+                                            seed=seed, lap_noise=noise).laps.set_index("lap")["lap_time"]
+    clean, a, b = run(0, 0.0), run(1, 0.3), run(2, 0.3)
+    assert a.equals(run(1, 0.3)) and not a.equals(b)               # same seed, same laps
+    green = [lap for lap in range(2, 41) if lap not in (18, 19)]
+    diff = (a - clean)[green]
+    assert 0.15 < diff.std() < 0.45 and abs(diff.mean()) < 0.15

@@ -42,6 +42,8 @@ NEUTRAL_PIT_FACTOR = {"SC": 0.5, "VSC": 0.6, "RED": 0.0}
 MIN_GAP = 0.5          # s: closest the ego can follow a car it can't pass
 PASS_COST = 0.3        # s: time lost making a pass
 
+LAP_NOISE = 0.3        # s: sd of the ego's lap-to-lap variation on green laps (real laps jump around too)
+
 COVER_GAP = 3.0        # s: rivals this close ahead consider covering an ego stop
 COVER_WINDOW = 8       # laps: only if their own next stop is at most this far off
 COVER_PROB = 0.10      # real races: car ahead pitted the next lap 2 times out of 20
@@ -74,6 +76,12 @@ def field_status(laps: pd.DataFrame) -> dict[int, str]:
     return laps.groupby("lap")["track_status"].agg(lambda s: s.mode().iloc[0]).to_dict()
 
 
+def _normal(seed: int, *key) -> float:
+    """Deterministic standard-normal draw for a situation (Box-Muller on two _chance values)."""
+    u1, u2 = max(_chance(seed, "n1", *key), 1e-12), _chance(seed, "n2", *key)
+    return float(np.sqrt(-2 * np.log(u1)) * np.cos(2 * np.pi * u2))
+
+
 def _chance(seed: int, *key) -> float:
     """Deterministic number in [0, 1) for a situation: same seed, rival and lap give the
     same outcome, so every system under test faces the same rival behaviour and luck."""
@@ -86,8 +94,8 @@ class RaceSim:
 
     def __init__(self, model: RaceModel, laps: pd.DataFrame, driver: str, *,
                  penalties: list[Penalty] = (), traffic: bool = True,
-                 reactive_rivals: bool = True, seed: int = 0):
-        self.model, self.driver, self.seed = model, driver, seed
+                 reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE):
+        self.model, self.driver, self.seed, self.lap_noise = model, driver, seed, lap_noise
         self.traffic, self.reactive = traffic, reactive_rivals
         self.penalties = [p for p in penalties if p.driver == driver]
         self.status = field_status(laps)
@@ -142,7 +150,11 @@ class RaceSim:
             self.compound, self.age, self.stint = self._next_tyres
             self._next_tyres = None
         self.age += 1
-        t = self.neutral_time[lap] if status in NEUTRAL else m.lap_time(self.driver, self.compound, self.age, lap)
+        if status in NEUTRAL:
+            t = self.neutral_time[lap]
+        else:
+            t = m.lap_time(self.driver, self.compound, self.age, lap)
+            t += self.lap_noise * _normal(self.seed, "lap", self.driver, lap)
 
         pen = 0.0
         if pit or out:
@@ -312,11 +324,11 @@ class SimResult:
 
 def simulate_laps(model: RaceModel, laps: pd.DataFrame, driver: str, strategy: list[Stint], *,
                   to_lap: int | None = None, penalties: list[Penalty] = (), traffic: bool = True,
-                  reactive_rivals: bool = True, seed: int = 0) -> SimResult:
+                  reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE) -> SimResult:
     """Run a whole strategy through RaceSim, from lap 2 to `to_lap` (default: the flag)."""
     to_lap = to_lap or model.total_laps
     sim = RaceSim(model, laps, driver, penalties=penalties, traffic=traffic,
-                  reactive_rivals=reactive_rivals, seed=seed)
+                  reactive_rivals=reactive_rivals, seed=seed, lap_noise=lap_noise)
     if strategy[0].compound != sim.compound:
         raise ValueError(f"{driver} started on {sim.compound}, strategy starts on {strategy[0].compound}")
     stops = {st.end_lap: nxt for st, nxt in zip(strategy, strategy[1:])}
