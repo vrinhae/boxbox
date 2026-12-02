@@ -38,14 +38,17 @@ def ask(
     run_id: str | None = None,
     log_dir: Path | str = DEFAULT_LOG_DIR,
     max_rounds: int = 5,
+    system: str | None = None,
 ) -> str:
+    """Answer `question` about `snap`. system replaces the default instructions (agents
+    pass their role), used as given."""
     if client is None or model is None:
         from agents.llm import default_model, get_client
         client = client or get_client()
         model = model or default_model()
 
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT.format(
+        {"role": "system", "content": system or SYSTEM_PROMPT.format(
             lap=snap.lap, total=snap.total_laps, race=snap.race_id, ego=snap.ego_driver)},
         {"role": "user", "content": question},
     ]
