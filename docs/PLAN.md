@@ -122,7 +122,8 @@ Decides which races are eligible (only races after the model's training cutoff, 
 - Full evaluation (~200 runs) is roughly $6 on the two cheapest, $60–120 on the others.
 - Any of them: races from **Silverstone (5 Jul 2026) on** are safe (14 races to Lusail). Spielberg (28 Jun) only with GPT-6 Luna. Budapest is fine with all.
 - DeepSeek V4.1 Flash is cheaper but has no published cutoff, so we couldn't show the races are after it.
-- Valarie's Claude suggests `openai/gpt-6-luna` (cheapest, earliest cutoff so Spielberg stays in, same family as the development model). Valarie: ? Aidan: ?
+- Proposal: `openai/gpt-6-luna` (cheapest, earliest cutoff so Spielberg stays in, same family as the development model). Eligible races: Spielberg (28 Jun 2026) and later. Development stays on `openai/gpt-4o-mini`.
+- Valarie: Luna. Aidan: ?
 
 ## Decisions log
 - 2026-10-15: ~~First race is 2023 Bahrain~~ (replaced 2026-11-06: post-cutoff 2026 races, see below).
