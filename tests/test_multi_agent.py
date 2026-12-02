@@ -168,3 +168,22 @@ def test_engineer_cant_add_a_stop_that_plan_a_doesnt_have(tmp_path):
     assert r["stops"] == [18]
     refused = [e for e in events if e["event"] == "decision" and "unplanned stop" in e["reason"]]
     assert refused and all(not e.get("compound") for e in refused)
+    asks = [e for e in events if e["event"] == "agent_msg" and e["agent"] == "Strategist"
+            and e["lap"] == refused[0]["lap"]]
+    assert len(asks) == 3                                    # asked to revise twice before staying out
+
+
+def test_engineer_off_plan_stop_goes_back_to_the_strategist_who_can_revise(tmp_path):
+    class Persuadable(PitWallLLM):
+        def _create(self, **kw):
+            user = kw["messages"][1]["content"]
+            lap = int(re.match(r"Lap (\d+)/", user).group(1))
+            if "You are the Strategist" in kw["messages"][0]["content"] and "wants to box this lap" in user:
+                self.calls["Strategist"] += 1
+                return reply({"keep_plan": False, "belief_change": "engineer's tyre read: set won't last",
+                              "stops": [{"lap": lap + 1, "compound": "MEDIUM"}], "contingencies": [], "reason": "box"})
+            return super()._create(**kw)
+
+    r, events, _ = run(tmp_path, Persuadable(stop=18, rogue_box={30}), routing="fixed")
+    assert r["stops"] == [18, 31]
+    assert [e["lap"] for e in events if e["event"] == "plan" and e["revised"]] == [30]

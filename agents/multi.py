@@ -174,15 +174,29 @@ class MultiAgent:
             reports = {a: f.result() for a, f in futures.items()}
 
         feedback, proposal, verdict = None, None, None
+        emergency = self._emergency(snap, triggers, reports)
         for rnd in range(1, self.max_send_back + 2):
             proposal = self._strategist(snap, triggers, reports, feedback, rnd)
             verdict = self._engineer(snap, triggers, reports, proposal, rnd)
-            if verdict.get("verdict") != "send_back" or rnd > self.max_send_back:
+            off_plan = (str(verdict.get("action", "")).lower() == "box" and not emergency
+                        and not self._boxes_now(snap, proposal))
+            if rnd > self.max_send_back or not (verdict.get("verdict") == "send_back" or off_plan):
                 break
-            feedback = str(verdict.get("question") or "please justify the plan")
+            if off_plan:   # the Engineer wants a stop the plan doesn't have: the Strategist must revise or answer
+                feedback = (f"The Race Engineer wants to box this lap: {verdict.get('reason') or 'no reason given'}. "
+                            "Revise Plan A with a stop next lap and the belief change behind it, or explain why not.")
+            else:
+                feedback = str(verdict.get("question") or "please justify the plan")
 
         self._adopt(snap, proposal)
-        return self._final(snap, verdict, self._emergency(snap, triggers, reports))
+        return self._final(snap, verdict, emergency)
+
+    def _boxes_now(self, snap: LapSnapshot, proposal: dict | None) -> bool:
+        """Plan A, or the Strategist's proposal this lap, has a stop at the end of this lap."""
+        if self.plan and self.plan.due(snap.lap):
+            return True
+        stops = (proposal or {}).get("stops") or []
+        return any(str(s.get("lap")) == str(snap.lap + 1) for s in stops if isinstance(s, dict))
 
     # ---- routing -------------------------------------------------------------------
     def _triggers(self, snap: LapSnapshot) -> list[str]:
@@ -334,8 +348,8 @@ class MultiAgent:
         allowed = {r.compound.value for r in snap.history if r.compound in DRY}
         due = self.plan.due(snap.lap) if self.plan else None
         if str(verdict.get("action", "")).lower() == "box" and not due and not emergency:
-            # Plan A has no stop here and nothing forces one: a stop costs ~22 s, so the
-            # Strategist has to revise the plan (with a belief change) first.
+            # Plan A has no stop here and nothing forces one, and the Strategist didn't revise
+            # it when asked (see decide): a stop costs ~22 s, so stay out.
             return Decision(reason=f"Race Engineer wanted an unplanned stop ({reason or 'no reason'}); Plan A has "
                                    "none and there's no SC/VSC, cliff, pace drop or tyre-rule reason: staying out")
         if str(verdict.get("action", "")).lower() == "box":
