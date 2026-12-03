@@ -179,3 +179,74 @@ def test_rule_based_two_compound_rule():
 
     d = rb.decide(Snap())
     assert d.box and d.compound in ("SOFT", "MEDIUM") and "two-compound" in d.reason
+
+
+def _rb_snap(compound, used, seen, left=5, total=40):
+    class Snap:  # just the fields RuleBased reads
+        total_laps, laps_remaining, lap = total, left, total - left
+        track_status = "GREEN"
+        ego = type("E", (), dict(compound=compound, tyre_age=12, compounds_used=used))()
+        history = [type("R", (), dict(compound=c))() for c in seen]
+    return Snap()
+
+
+def test_rule_based_never_breaks_the_two_compound_rule_whatever_was_run():
+    rb = RuleBased()
+    # Only mediums and hards run so far, we're on mediums: the only legal change is to hards.
+    d = rb.decide(_rb_snap(Compound.MEDIUM, (Compound.MEDIUM,), (Compound.MEDIUM, Compound.HARD)))
+    assert d.box and d.compound == "HARD"
+    # Same on hards with softs and hards run: softs, never back onto hards.
+    d = rb.decide(_rb_snap(Compound.HARD, (Compound.HARD,), (Compound.HARD, Compound.SOFT)))
+    assert d.box and d.compound == "SOFT"
+
+
+def test_rule_based_choice_doesnt_depend_on_set_order():
+    import subprocess, sys
+    code = ("from tests.test_replay import _rb_snap; from baselines.rule_based import RuleBased; "
+            "from data.schema import Compound as C; "
+            "print(RuleBased().decide(_rb_snap(C.MEDIUM, (C.MEDIUM,), (C.SOFT, C.MEDIUM, C.HARD), left=20)).compound)")
+    outs = {subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env={"PYTHONHASHSEED": str(h), "PATH": "/usr/bin:/bin"}, cwd=".").stdout.strip()
+            for h in range(6)}
+    assert len(outs) == 1 and outs != {""}
+
+
+def test_real_strategy_refits_used_sets(tmp_path):
+    laps, rc, meta = race()
+    # AAA's second stint is on a used set: the hards already had 3 laps on them.
+    second = (laps.driver == "AAA") & (laps.stint == 2)
+    laps.loc[second, "tyre_age"] += 3
+    ref = RealStrategy(laps, "AAA")
+    assert ref.stops[18].start_age == 3
+    r = replay("synthetic", "AAA", ref, data=(laps, rc, meta), log_dir=tmp_path, reactive_rivals=False)
+    sim = RaceSim(fit_race_model(laps, meta), laps, "AAA", reactive_rivals=False)
+    direct = simulate_laps(sim.model, laps, "AAA", real_strategy(laps, "AAA"), reactive_rivals=False)
+    assert r["race_time"] == pytest.approx(float(direct.laps.lap_end.iloc[-1]) + direct.pending_penalty)
+    boxes = [e for e in read_events(tmp_path / f"{r['run_id']}.jsonl") if e["event"] == "decision" and e["action"] == "box"]
+    assert boxes[0]["start_age"] == 3 and "used set" in boxes[0]["reason"]
+
+
+class EveryFive:
+    name = "every_five"
+
+    def decide(self, snap):
+        return Decision(box=snap.lap % 5 == 0, compound="HARD", reason="test")
+
+
+def test_lapped_ego_is_classified_laps_down(tmp_path):
+    laps, rc, meta = race()
+    r = replay("synthetic", "DDD", EveryFive(), data=(laps, rc, meta), log_dir=tmp_path, reactive_rivals=False)
+    assert r["laps_down"] >= 1 and r["laps"] == TOTAL - r["laps_down"] and r["position"] == 4
+
+
+def test_box_on_the_second_last_lap_is_logged_as_staying_out(tmp_path):
+    class Late:
+        name = "late"
+
+        def decide(self, snap):
+            return Decision(box=snap.lap == TOTAL - 1, compound="HARD", reason="late")
+
+    laps, rc, meta = race()
+    r = replay("synthetic", "AAA", Late(), data=(laps, rc, meta), log_dir=tmp_path, reactive_rivals=False)
+    last = [e for e in read_events(tmp_path / f"{r['run_id']}.jsonl") if e["event"] == "decision"][-1]
+    assert last["action"] == "stay" and "last one" in last["reason"] and TOTAL not in r["stops"]

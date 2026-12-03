@@ -14,6 +14,7 @@ class Decision:
     box: bool = False             # True: next lap is the in-lap
     compound: str | None = None   # tyres to fit when boxing, e.g. "HARD"
     reason: str = ""
+    start_age: int = 0            # laps already on the set (a used set); 0 = new
 
 
 class System(Protocol):

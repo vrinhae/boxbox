@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 from data.schema import LapSnapshot
@@ -26,6 +27,26 @@ SYSTEM_PROMPT = (
     "You are an F1 race engineer's assistant. It is the end of lap {lap} of {total} in {race}; "
     "you work for {ego}. Use the tools to look up data instead of guessing, and answer briefly."
 )
+
+
+RETRY_DELAYS = (2.0, 6.0)   # seconds before the 2nd and 3rd attempt on a rate limit or server error
+
+
+def _transient(e: Exception) -> bool:
+    status = getattr(e, "status_code", None)
+    return (status is not None and (status == 429 or status >= 500)) or type(e).__name__ in (
+        "RateLimitError", "APIConnectionError", "APITimeoutError", "InternalServerError")
+
+
+def _create(client, **kw):
+    """chat.completions.create, retried on 429/5xx/connection errors; anything else is raised."""
+    for attempt, delay in enumerate((*RETRY_DELAYS, None)):
+        try:
+            return client.chat.completions.create(**kw)
+        except Exception as e:      # noqa: BLE001  classified below
+            if delay is None or not _transient(e):
+                raise
+            time.sleep(delay)
 
 
 def ask(
@@ -67,7 +88,7 @@ def ask(
             extra["tools"] = specs
         else:
             extra.pop("tool_choice", None)
-        reply = client.chat.completions.create(model=model, messages=messages, **extra)
+        reply = _create(client, model=model, messages=messages, **extra)
         msg = reply.choices[0].message
         calls = msg.tool_calls or []
         usage = getattr(reply, "usage", None)  # some OpenRouter providers omit it

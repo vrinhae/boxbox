@@ -10,6 +10,7 @@ from pathlib import Path
 
 from agents.ask import ask
 from agents.briefing import DECISION_FORMAT, briefing, parse_decision
+from tools.jsonl_log import log_event
 from data.schema import LapSnapshot
 from eval.decision import Decision
 
@@ -39,6 +40,7 @@ class SingleAgent:
     def start(self, *, run_id: str, log_dir: Path | str) -> None:
         """Called by the replay loop so the agent's messages and tool calls land in the run's log."""
         self.run_id, self.log_dir = run_id, log_dir
+        self.calls = []                 # a reused instance starts each run with no memory
 
     def decide(self, snap: LapSnapshot) -> Decision:
         me = snap.ego
@@ -47,9 +49,15 @@ class SingleAgent:
         if self.calls:
             memory.append("Our recent calls: " + " | ".join(self.calls[-MEMORY:]))
         prompt = briefing(snap) + "\n" + "\n".join(memory) + "\n\nBox or stay?"
-        reply = ask(prompt, snap, client=self.client, model=self.model,
-                    agent="Strategist", run_id=self.run_id, log_dir=self.log_dir,
-                    max_rounds=self.max_rounds, system=ROLE)
+        try:
+            reply = ask(prompt, snap, client=self.client, model=self.model,
+                        agent="Single Agent", run_id=self.run_id, log_dir=self.log_dir,
+                        max_rounds=self.max_rounds, system=ROLE)
+        except Exception as e:          # noqa: BLE001  one failed call mustn't end the race
+            why = f"{type(e).__name__}: {str(e)[:200]}"
+            log_event(snap.race_id, snap.lap, "error", run_id=self.run_id, log_dir=self.log_dir,
+                      agent="Single Agent", error=why)
+            return Decision(reason=f"LLM call failed ({why}): staying out")
         d = parse_decision(reply, snap)
         self.calls.append(f"L{snap.lap} " + (f"box {d.compound}" if d.box else "stay") + f": {d.reason[:60]}")
         return d

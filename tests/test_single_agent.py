@@ -60,6 +60,53 @@ def test_single_agent_drives_the_replay(tmp_path):
     events = read_events(tmp_path / f"{r['run_id']}.jsonl")
     msgs = [e for e in events if e["event"] == "agent_msg"]
     assert len(msgs) == llm.calls == 38              # one call per decision lap (39 minus the out-lap)
-    assert all(e["agent"] == "Strategist" and e["tokens_in"] == 500 for e in msgs)
+    assert all(e["agent"] == "Single Agent" and e["tokens_in"] == 500 for e in msgs)
     box = next(e for e in events if e["event"] == "decision" and e["action"] == "box")
     assert box["lap"] == 20 and box["reason"] == "softs are gone"
+
+
+def test_parse_decision_survives_stray_braces_and_spaces():
+    snap = fake_snapshot(18)
+    d = parse_decision('Tyres are {14} laps old: {"action": "box", "compound": "HARD", "reason": "worn"}', snap)
+    assert d.box and d.compound == "HARD"
+    d = parse_decision('{"note": {"x": 1}} then {"action": "box ", "compound": "hard", "reason": "r"}', snap)
+    assert d.box and d.compound == "HARD"
+
+
+class FlakyLLM(LapScriptedLLM):
+    """Rate-limited on lap 5 (twice, then fine) and down for good on lap 9."""
+
+    def _create(self, **kw):
+        user = kw["messages"][1]["content"]
+        if user.startswith("Lap 5/") and self.calls < 6:
+            self.calls += 1
+            raise type("RateLimitError", (Exception,), {"status_code": 429})("slow down")
+        if user.startswith("Lap 9/"):
+            raise type("InternalServerError", (Exception,), {"status_code": 503})("provider down")
+        return super()._create(**kw)
+
+
+def test_llm_errors_are_retried_then_mean_stay_out(tmp_path, monkeypatch):
+    import agents.ask as ask_mod
+    monkeypatch.setattr(ask_mod, "RETRY_DELAYS", (0.0, 0.0))
+    laps, meta = synthetic_race()
+    r = replay("synthetic", "AAA", SingleAgent(client=FlakyLLM(box_on=20), model="fake"),
+               data=(laps, pd.DataFrame(columns=RC_COLS), meta), log_dir=tmp_path, reactive_rivals=False)
+    assert r["stops"] == [21]                                         # the race still runs to the end
+    events = read_events(tmp_path / f"{r['run_id']}.jsonl")
+    errors = [e for e in events if e["event"] == "error"]
+    assert [e["lap"] for e in errors] == [9] and "provider down" in errors[0]["error"]   # lap 5 retried fine
+    lap9 = [e for e in events if e["event"] == "decision" and e["lap"] == 9][0]
+    assert lap9["action"] == "stay" and "LLM call failed" in lap9["reason"]
+
+
+def test_start_clears_the_previous_runs_memory(tmp_path):
+    laps, meta = synthetic_race()
+    agent = SingleAgent(client=LapScriptedLLM(box_on=20), model="fake")
+    data = (laps, pd.DataFrame(columns=RC_COLS), meta)
+    replay("synthetic", "AAA", agent, data=data, log_dir=tmp_path, reactive_rivals=False)
+    seen = []
+    agent.client.chat.completions.create = lambda **kw: (seen.append(kw["messages"][1]["content"]),
+                                                         reply('{"action": "stay", "reason": "x"}'))[1]
+    replay("synthetic", "BBB", agent, data=data, log_dir=tmp_path, reactive_rivals=False)
+    assert "Our recent calls" not in seen[0]

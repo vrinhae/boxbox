@@ -20,10 +20,14 @@ class RealStrategy:
 
     def __init__(self, laps: pd.DataFrame, driver: str):
         stints = real_strategy(laps, driver)
-        self.stops = {st.end_lap: nxt.compound for st, nxt in zip(stints, stints[1:])}
+        # The real tyres, including used sets (start_age > 0): fitting new ones would make the
+        # reference faster than the real team was.
+        self.stops = {st.end_lap: nxt for st, nxt in zip(stints, stints[1:])}
 
     def decide(self, snap: LapSnapshot) -> Decision:
-        compound = self.stops.get(snap.lap + 1)
-        if compound:
-            return Decision(box=True, compound=compound, reason="the real team boxed here")
+        nxt = self.stops.get(snap.lap + 1)
+        if nxt:
+            used = f" (used set, {nxt.start_age} laps old)" if nxt.start_age else ""
+            return Decision(box=True, compound=nxt.compound, start_age=nxt.start_age,
+                            reason="the real team boxed here" + used)
         return Decision(reason="the real team stayed out")

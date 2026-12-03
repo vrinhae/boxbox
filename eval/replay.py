@@ -76,9 +76,13 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
             raise TypeError(f"{system.name}.decide must return a Decision, got {type(decision).__name__}")
         if decision.box and decision.compound not in model.wear:
             raise ValueError(f"{system.name} asked for {decision.compound}; this race has {sorted(model.wear)}")
-        log_event(race_id, sim.lap, "decision", system=system.name, action="box" if decision.box else "stay",
-                  compound=decision.compound if decision.box else None, reason=decision.reason, **log)
-        sim.step(pit=decision.box, compound=decision.compound)
+        box, reason = decision.box, decision.reason
+        if box and sim.lap + 1 >= sim.total:      # the in-lap would be the last lap: no stop
+            box, reason = False, f"asked to box, but the next lap is the last one: staying out ({reason})"
+        log_event(race_id, sim.lap, "decision", system=system.name, action="box" if box else "stay",
+                  compound=decision.compound if box else None, start_age=decision.start_age if box else None,
+                  reason=reason, **log)
+        sim.step(pit=box, compound=decision.compound, start_age=max(0, int(decision.start_age)))
         snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver, weather)
         _log_state(snap, race_id, sim.covers[covers_logged:], **log)
         covers_logged = len(sim.covers)
@@ -100,18 +104,25 @@ def _log_state(snap: LapSnapshot, race_id: str, covers: list[dict], **log) -> No
 
 
 def _classify(sim: RaceSim, laps: pd.DataFrame, penalties, driver: str) -> dict:
-    """Ego's finishing position among everyone, by laps then time incl. penalties paid at the flag."""
+    """Ego's finishing position among everyone, by laps then time incl. penalties paid at the flag.
+
+    The race ends for each car at its first crossing after the winner takes the flag, so a
+    lapped ego is classified a lap (or more) down instead of running every lap. Rivals'
+    real laps already end that way."""
     field = sim.field_laps()
-    last = field.groupby("driver").tail(1).set_index("driver")
-    finish = {}
+    total = int(field["lap"].max())
+    flag = float(field.loc[field["lap"] == total, "lap_end"].min())     # the winner crosses the line
+    mine = field[field["driver"] == driver].sort_values("lap")
+    done = mine[mine["lap_end"] >= flag - 1e-9]
+    ego_last = done.iloc[0] if len(done) else mine.iloc[-1]
+    last = field[field["driver"] != driver].groupby("driver").tail(1).set_index("driver")
+    finish = {driver: (-int(ego_last["lap"]), float(ego_last["lap_end"]) + sim.pending_penalty)}
     for d, r in last.iterrows():
-        if d == driver:
-            pen = sim.pending_penalty
-        else:
-            pen = assign(penalties, d, stop_laps(real_strategy(laps, d)))[1]
+        pen = assign(penalties, d, stop_laps(real_strategy(laps, d)))[1]
         finish[d] = (-int(r["lap"]), float(r["lap_end"]) + pen)
     order = sorted(finish, key=finish.get)
     return dict(position=order.index(driver) + 1, race_time=round(finish[driver][1], 3),
+                laps=int(ego_last["lap"]), laps_down=total - int(ego_last["lap"]),
                 penalty_at_flag=sim.pending_penalty)
 
 

@@ -31,6 +31,7 @@ from sim.penalties import time_penalties
 
 BASELINE = "MEDIUM"           # compound offsets are relative to this one
 OUTLIER_S = 3.0               # drop clean laps this much slower than the driver's median
+DRY_ORDER = ["SOFT", "MEDIUM", "HARD"]
 MIN_LAPS_PER_COMPOUND = 15    # fewer clean laps than this and the compound isn't fitted
 MIN_LAPS_PER_DRIVER = 10      # fewer and the driver's pace is flagged unreliable
 BATTLE_GAP_S = 1.0            # a lap started this close behind another car is a passing chance
@@ -120,6 +121,14 @@ def fit_race_model(laps: pd.DataFrame, meta: dict, race_control: pd.DataFrame | 
     base = {d: float(coef[idx[f"base:{d}"]]) for d in drivers}
     offset = {c: (0.0 if c == BASELINE else float(coef[idx[f"offset:{c}"]])) for c in compounds}
     wear = {c: float(coef[idx[f"wear:{c}"]]) for c in compounds}
+    # A dry compound some cars ran, but too little to fit: any team could still fit it, so it
+    # borrows the nearest fitted compound's numbers instead of being impossible to simulate.
+    for c in skipped:
+        if c in DRY_ORDER and c not in offset:
+            near = min((f for f in compounds if f in DRY_ORDER),
+                       key=lambda f: (abs(DRY_ORDER.index(f) - DRY_ORDER.index(c)), -DRY_ORDER.index(f)))
+            offset[c], wear[c] = offset[near], wear[near]
+            notes.append(f"{c} uses {near}'s offset and wear (too few clean laps to fit its own)")
     fuel = float(coef[idx["fuel"]])
     for c, w in wear.items():
         if w < 0:
