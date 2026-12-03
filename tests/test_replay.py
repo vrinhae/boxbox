@@ -163,7 +163,15 @@ def test_rule_based_runs_a_legal_race(tmp_path):
 
 def test_rule_based_boxes_under_safety_car_on_old_tyres(tmp_path):
     laps, meta = synthetic_race(sc_laps=(15, 16))
-    rc = pd.DataFrame(columns=RC_COLS)
+    # Snapshots read track status from race control, so the SC needs its messages (as real races have).
+    deployed = laps.loc[laps.lap == 14, "lap_end"].max() + 1.0       # everyone is on lap 15
+    cleared = laps.loc[laps.lap == 16, "lap_end"].max()
+    rc = pd.DataFrame([
+        dict(lap=15, time=deployed, category="SafetyCar", flag=None, scope="Track", sector=None, driver=None,
+             message="SAFETY CAR DEPLOYED"),
+        dict(lap=16, time=cleared, category="Flag", flag="CLEAR", scope="Track", sector=None, driver=None,
+             message="TRACK CLEAR"),
+    ], columns=RC_COLS)
     r = replay("synthetic", "CCC", RuleBased(), data=(laps, rc, meta), log_dir=tmp_path)
     assert r["stops"][0] == 16                                   # decided at the end of SC lap 15
 

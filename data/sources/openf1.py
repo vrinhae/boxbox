@@ -104,7 +104,8 @@ def _is_red(flag: str, msg: str) -> bool:
     return flag == "RED" or (msg.startswith("RED FLAG") and "LIFTED" not in msg)
 
 
-def status_periods(race_control: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp, TrackStatus]]:
+def status_periods(race_control: pd.DataFrame, until: pd.Timestamp | None = None
+                   ) -> list[tuple[pd.Timestamp, pd.Timestamp, TrackStatus]]:
     """Turn race control messages into (start, end, status) periods.
 
     SC runs from deployment to the next track-wide green or "TRACK CLEAR".
@@ -114,10 +115,12 @@ def status_periods(race_control: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Ti
     START", "ROLLING START", "EXTRA FORMATION LAP") before the next red flag, so the
     restart lap is RED too. A "TRACK CLEAR" during the stoppage doesn't end it.
     Sector yellows run until that sector is cleared (or the whole track is).
+    Periods still open after the last message end at `until` (default: that message).
     """
     periods = []
     open_: dict[str, tuple[pd.Timestamp, TrackStatus]] = {}  # key -> (start, status)
-    end_of_race = race_control["date"].max() if len(race_control) else pd.Timestamp.now(tz="UTC")
+    end_of_race = until if until is not None else (
+        race_control["date"].max() if len(race_control) else pd.Timestamp.now(tz="UTC"))
     vsc_ending = None                 # time of "VSC ENDING", while waiting for the track to be cleared
     red_start = last_restart = None   # red flag: when it was shown, and the latest restart message since
 
@@ -167,6 +170,8 @@ def status_periods(race_control: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Ti
 
     if red_start is not None:
         periods.append((red_start, last_restart or end_of_race, TrackStatus.RED))
+    if vsc_ending is not None:
+        close("vsc", min(end_of_race, vsc_ending + VSC_CLEAR_WAIT))
     for key in list(open_):
         close(key, end_of_race)
     return sorted(periods, key=lambda p: p[0])
