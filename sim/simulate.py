@@ -184,6 +184,14 @@ class RaceSim:
         out = self._next_tyres is not None
         status = self._status_for(lap)
 
+        # Red flag: the field is already in the pit lane for the stoppage, so a stop called now is a
+        # free tyre change before the restart (new tyres from this lap, no in- or out-lap). Calling
+        # it before the red flag was shown would need lookahead.
+        red_change = pit and status == "RED" and self.rows[-1]["status"] == "RED"
+        if red_change:
+            self.rows[-1]["pit_in"] = True
+            self._next_tyres = (compound, start_age, self.stint + 1)
+            out, pit = True, False
         if out:
             self.compound, self.age, self.stint = self._next_tyres
             self._next_tyres = None
@@ -204,7 +212,7 @@ class RaceSim:
         if out:
             t += loss * (1 - m.pit_in_share)
             # The car is held in the box, which is past the timing line: the out-lap pays.
-            pen = self._take_penalties(lap - 1)
+            pen = 0.0 if red_change else self._take_penalties(lap - 1)   # penalties can't be served under red
             t += pen
         if pit:
             t += loss * m.pit_in_share

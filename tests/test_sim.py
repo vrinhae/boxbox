@@ -446,3 +446,31 @@ def test_a_rarely_run_dry_compound_borrows_the_nearest_fitted_one():
     m = fit_race_model(laps[~((laps.driver == "DDD") & (laps.compound == "SOFT"))], meta)
     assert "SOFT" in m.wear and m.wear["SOFT"] == m.wear["MEDIUM"] and m.offset["SOFT"] == m.offset["MEDIUM"]
     assert any("SOFT uses MEDIUM" in n for n in m.notes)
+
+
+def test_stop_called_under_a_red_flag_is_a_free_tyre_change():
+    """The field is in the pit lane for the stoppage: boxing then changes tyres before the restart
+    at no cost, instead of paying for a stop on the laps after it (Zandvoort 2026, lap 2)."""
+    laps, m = sc_race(sc_laps=(10, 11), status="RED")
+    stay = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    box = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    for sim in (stay, box):
+        while sim.lap < 10:
+            sim.step()
+    row = box.step(pit=True, compound="HARD")             # called at the end of red lap 10
+    assert row["pit_out"] and not row["pit_in"] and row["compound"] == "HARD" and row["tyre_age"] == 1
+    assert box.rows[-2]["pit_in"] and box._next_tyres is None
+    stay.step()
+    assert row["lap_time"] == pytest.approx(stay.rows[-1]["lap_time"])    # nothing paid for the change
+    nxt = box.step()
+    assert not nxt["pit_out"] and nxt["tyre_age"] == 2
+
+
+def test_stop_called_as_a_red_flag_ends_still_costs():
+    """Only a stop called while the stoppage is on is free: on the last red lap the car is back on track."""
+    laps, m = sc_race(sc_laps=(10,), status="RED")
+    sim = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    while sim.lap < 10:
+        sim.step()
+    row = sim.step(pit=True, compound="HARD")              # lap 11 is green: a normal in-lap
+    assert row["pit_in"] and not row["pit_out"] and row["status"] == "GREEN"
