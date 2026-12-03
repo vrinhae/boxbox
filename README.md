@@ -20,6 +20,15 @@ If `python3 -m venv` fails with "ensurepip is not available" (common on WSL/Ubun
 
 LLM calls go through [OpenRouter](https://openrouter.ai). Set `OPENROUTER_API_KEY` and pick a model with `PITWALL_MODEL` in `.env`.
 
+## Replay viewer
+
+```bash
+pip install -e ".[viz]"
+streamlit run viz/app.py
+```
+
+It reads the run logs in `logs/` only (no LLM calls): pick a race, driver and system in the sidebar, scrub through the laps, and compare against another run (by default the real strategy replayed in the simulator). Make logs with e.g. `python -m eval.run --race 2026_budapest --driver LEC --system rule_based`.
+
 FastF1 downloads are cached in `data/cache/` and run logs go to `logs/`; both are gitignored.
 
 ## Project Structure
@@ -32,6 +41,7 @@ boxbox/
 ├── tools/         # Agent tools: query_laps, simulate, run_python, JSONL logging
 ├── baselines/     # Rule-based and single-agent baselines
 ├── eval/          # Run configs, metrics, and ablations
+├── viz/           # Streamlit replay viewer (reads logs/ only)
 ├── notebooks/     # Exploration and plots
 ├── tests/
 └── docs/          # PLAN.md
