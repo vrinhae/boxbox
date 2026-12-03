@@ -143,6 +143,7 @@ _TOOLS: dict[str, Callable[..., Any]] = {
     "query_laps": query_laps, "get_race_control": get_race_control,
     "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
 }
+ANALYSIS_TOOLS = sorted(_TOOLS)       # everything except run_python and the library
 
 
 def run_tool(
@@ -154,22 +155,26 @@ def run_tool(
     run_id: str | None = None,
     log_dir: Path | str = DEFAULT_LOG_DIR,
     library: Library | None = None,
+    allowed: set[str] | None = None,
 ) -> Any:
-    """Run one tool call and log it. Errors come back as {"error": ...} so the LLM can retry.
-    library: the run's shared function library (code tools only)."""
+    """Run one tool call and log it. Errors come back as {"error": ...} so the LLM can retry;
+    no tool error ends a run. library: the run's shared function library (code tools only).
+    allowed: the tools this agent was given; anything else is refused (and logged)."""
     lib = library or Library()
     fn = _TOOLS.get(name)
     if name in LIBRARY_TOOLS:
         fn = {"run_python": lambda snap, code: run_python(snap, code, library=lib.functions()),
               "list_functions": lambda snap: lib.listing(),
               "save_function": lambda snap, name, code: lib.save(name, code, snap)}[name]
-    if fn is None:
-        result: Any = {"error": f"unknown tool {name!r}; available: {sorted(set(_TOOLS) | LIBRARY_TOOLS)}"}
+    if allowed is not None and name not in allowed:
+        result: Any = {"error": f"{name!r} isn't one of your tools; yours: {sorted(allowed)}"}
+    elif fn is None:
+        result = {"error": f"unknown tool {name!r}; available: {sorted(set(_TOOLS) | LIBRARY_TOOLS)}"}
     else:
         try:
             result = fn(snap, **args)
-        except (TypeError, ValueError) as e:  # bad arguments from the LLM
-            result = {"error": str(e)}
+        except Exception as e:  # noqa: BLE001  bad arguments, unknown driver, no sandbox...: tell the LLM
+            result = {"error": f"{type(e).__name__}: {e}"}
 
     log_event(snap.race_id, snap.lap, "tool_call", run_id=run_id, log_dir=log_dir,
               agent=agent, tool=name, args=args, result=result)

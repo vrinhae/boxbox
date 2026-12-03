@@ -120,7 +120,7 @@ def ask(
                 result = {"error": f"arguments were not valid JSON: {c.function.arguments!r}"}
             else:
                 result = run_tool(c.function.name, args, snap, agent=agent, run_id=run_id, log_dir=log_dir,
-                                  library=library)
+                                  library=library, allowed={t["function"]["name"] for t in specs})
             messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(result)})
 
     return f"(no answer after {max_rounds} rounds of tool calls)"

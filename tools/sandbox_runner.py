@@ -35,23 +35,29 @@ import numpy as np   # noqa: E402  imported before the hook so their own files l
 import pandas as pd  # noqa: E402
 
 
-def _allowed(path: str, writing: bool) -> bool:
-    real = os.path.realpath(path)
-    if real == WORK or real.startswith(WORK + os.sep):
-        return True
-    return not writing and any(real == d or real.startswith(d + os.sep) for d in LIB_DIRS)
+def _make_hook(work: str, lib_dirs: tuple[str, ...], blocked: tuple[str, ...]):
+    """The audit hook, with its settings held in the closure: agent code can't reach them by
+    editing this module's globals (and bwrap holds the files even if it could)."""
+    realpath, sep, fsdecode = os.path.realpath, os.sep, os.fsdecode
+    wflags = os.O_WRONLY | os.O_RDWR | os.O_CREAT
 
+    def allowed(path: str, writing: bool) -> bool:
+        real = realpath(path)
+        if real == work or real.startswith(work + sep):
+            return True
+        return not writing and any(real == d or real.startswith(d + sep) for d in lib_dirs)
 
-def _hook(event, args):
-    if event.startswith(BLOCKED):
-        raise PermissionError(f"sandbox: {event} is not allowed")
-    if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
-        path = os.fsdecode(args[0])
-        mode = args[1] if len(args) > 1 and isinstance(args[1], str) else "r"
-        flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
-        writing = any(c in mode for c in "wax+") or bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
-        if not _allowed(path, writing):
-            raise PermissionError(f"sandbox: can't open {path}; only the snapshot data is available")
+    def hook(event, args):
+        if event.startswith(blocked):
+            raise PermissionError(f"sandbox: {event} is not allowed")
+        if event == "open" and args and isinstance(args[0], (str, bytes, os.PathLike)):
+            path = fsdecode(args[0])
+            mode = args[1] if len(args) > 1 and isinstance(args[1], str) else "r"
+            flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
+            writing = any(c in mode for c in "wax+") or bool(flags & wflags)
+            if not allowed(path, writing):
+                raise PermissionError(f"sandbox: can't open {path}; only the snapshot data is available")
+    return hook
 
 
 def main() -> None:
@@ -69,7 +75,7 @@ def main() -> None:
     for src in data.get("library", []):          # shared functions, defined before the hook
         exec(compile(src["code"], f"<library:{src['name']}>", "exec"), ns)
     os.chdir(WORK)
-    sys.addaudithook(_hook)                       # can't be removed once added
+    sys.addaudithook(_make_hook(WORK, tuple(sorted(LIB_DIRS)), BLOCKED))   # can't be removed once added
     exec(compile(code, "<agent code>", "exec"), ns)
     result = ns.get("result")
     if result is not None:

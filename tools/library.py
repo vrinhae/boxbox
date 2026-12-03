@@ -14,6 +14,8 @@ of rewriting the same analysis each lap. Functions only get snapshot data as arg
 from __future__ import annotations
 
 import ast
+import json
+import uuid
 import re
 from pathlib import Path
 
@@ -22,13 +24,26 @@ MAX_FUNCTIONS = 40
 
 
 class Library:
-    def __init__(self, saved_dir: Path | str | None = None):
+    """Starter functions plus what agents saved. A saved function can carry knowledge of the
+    race it was written in (e.g. `return 34  # SC lap`), so a run sees only functions saved
+    in this run, or in a different race; never another run's functions from the same race."""
+
+    def __init__(self, saved_dir: Path | str | None = None, *, race_id: str | None = None):
         self.saved_dir = Path(saved_dir) if saved_dir else None
+        self.race_id = race_id
+        self.session = uuid.uuid4().hex          # this run
+
+    def _visible(self, f: Path) -> bool:
+        meta = f.with_suffix(".json")
+        if not meta.exists():
+            return self.race_id is None           # unknown origin: only when not tracking races
+        m = json.loads(meta.read_text())
+        return m.get("session") == self.session or (m.get("race_id") != self.race_id)
 
     def _files(self) -> list[Path]:
         files = sorted(STARTER.glob("*.py"))
         if self.saved_dir and self.saved_dir.exists():
-            files += sorted(self.saved_dir.glob("*.py"))
+            files += [f for f in sorted(self.saved_dir.glob("*.py")) if self._visible(f)]
         return files
 
     def functions(self) -> list[dict]:
@@ -60,7 +75,8 @@ class Library:
             return {"error": f"code must be exactly one function named {name} (imports allowed)"}
         if not ast.get_docstring(defs[0]):
             return {"error": "add a docstring saying what the function returns"}
-        if any(f["name"] == name for f in self.functions()):
+        if any(f["name"] == name for f in self.functions()) or (
+                self.saved_dir.exists() and (self.saved_dir / f"{name}.py").exists()):
             return {"error": f"{name} already exists; pick another name"}
         if len(self.functions()) >= MAX_FUNCTIONS:
             return {"error": "library is full"}
@@ -69,4 +85,6 @@ class Library:
             return {"error": f"function didn't define cleanly in the sandbox: {check.get('error')}"}
         self.saved_dir.mkdir(parents=True, exist_ok=True)
         (self.saved_dir / f"{name}.py").write_text(code.rstrip() + "\n")
+        (self.saved_dir / f"{name}.json").write_text(json.dumps(
+            {"race_id": getattr(snap, "race_id", None), "lap": getattr(snap, "lap", None), "session": self.session}))
         return {"saved": name, "library_size": len(self.functions())}
