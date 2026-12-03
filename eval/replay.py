@@ -112,6 +112,7 @@ def _classify(sim: RaceSim, laps: pd.DataFrame, penalties, driver: str) -> dict:
 
 SYSTEMS = {
     "rule_based": "baselines.rule_based:RuleBased",
+    "optimiser": "baselines.optimiser:Optimiser",
     "real": "baselines.real_strategy:RealStrategy",
     "single_agent": "agents.single:SingleAgent",
     "multi_agent": "agents.multi:MultiAgent",
