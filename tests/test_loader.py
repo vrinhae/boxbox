@@ -157,6 +157,55 @@ def test_status_periods_sector_yellow_and_sc():
     assert (START + pd.Timedelta(seconds=20), START + pd.Timedelta(seconds=90), TrackStatus.SC) in got
 
 
+def rc_rows(*rows):
+    return pd.DataFrame([{"date": START + pd.Timedelta(seconds=sec), "category": cat, "flag": flag, "scope": scope,
+                          "sector": None, "message": msg} for sec, cat, flag, scope, msg in rows])
+
+
+def test_red_flag_runs_to_the_restart():
+    # As OpenF1 sends them in 2026: red flag as an "Other" message, a TRACK CLEAR while stopped,
+    # then restart messages; the restart lap is part of the stoppage.
+    got = status_periods(rc_rows(
+        (100, "SafetyCar", None, None, "SAFETY CAR DEPLOYED"),
+        (150, "Other", None, None, "RED FLAG - RACE SUSPENDED"),
+        (250, "Flag", "CLEAR", "Track", "TRACK CLEAR"),
+        (1800, "Other", None, None, "STANDING START"),
+        (1950, "Other", None, None, "EXTRA FORMATION LAP"),
+        (2000, "Flag", "GREEN", "Track", "GREEN LIGHT - PIT EXIT OPEN"),
+    ))
+    at = lambda sec: START + pd.Timedelta(seconds=sec)  # noqa: E731
+    assert (at(150), at(1950), TrackStatus.RED) in got
+    assert (at(100), at(250), TrackStatus.SC) in got
+
+
+def test_two_red_flags_and_a_race_ending_under_red():
+    got = [p for p in status_periods(rc_rows(
+        (100, "Flag", "RED", "Track", "RED FLAG"),
+        (101, "Other", None, None, "RED FLAG - RACE SUSPENDED"),  # same stoppage
+        (900, "Other", None, None, "ROLLING START"),
+        (2000, "Other", None, None, "RED FLAG - RACE SUSPENDED"),
+        (2100, "Other", None, None, "CAR 1 (AAA) UNDER INVESTIGATION"),
+    )) if p[2] == TrackStatus.RED]
+    at = lambda sec: START + pd.Timedelta(seconds=sec)  # noqa: E731
+    assert got == [(at(100), at(900), TrackStatus.RED), (at(2000), at(2100), TrackStatus.RED)]
+
+
+def test_vsc_runs_until_the_track_is_clear():
+    got = status_periods(rc_rows(
+        (100, "SafetyCar", None, "Track", "VIRTUAL SAFETY CAR DEPLOYED"),
+        (130, "Flag", "CLEAR", "Track", "TRACK CLEAR"),  # before VSC ENDING: doesn't end it
+        (200, "SafetyCar", None, "Track", "VSC ENDING"),
+        (212, "Flag", "CLEAR", "Track", "TRACK CLEAR"),
+    ))
+    assert got == [(START + pd.Timedelta(seconds=100), START + pd.Timedelta(seconds=212), TrackStatus.VSC)]
+    no_clear = status_periods(rc_rows(
+        (100, "SafetyCar", None, "Track", "VSC DEPLOYED"),
+        (200, "SafetyCar", None, "Track", "VSC ENDING"),
+        (900, "Other", None, None, "CAR 1 (AAA) TIME 1:31.000 DELETED"),
+    ))
+    assert no_clear == [(START + pd.Timedelta(seconds=100), START + pd.Timedelta(seconds=200), TrackStatus.VSC)]
+
+
 def test_find_session_by_name_or_key():
     sessions = [
         {"session_key": 11, "location": "São Paulo", "country_name": "Brazil", "circuit_short_name": "Interlagos"},
