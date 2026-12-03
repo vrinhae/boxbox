@@ -7,7 +7,6 @@ available for anything deeper. Built only from the snapshot, so no lookahead.
 from __future__ import annotations
 
 import json
-import re
 
 from data.schema import Compound, LapSnapshot
 from eval.decision import Decision
@@ -55,18 +54,30 @@ DECISION_FORMAT = (
 )
 
 
+def first_json_object(text: str, want: str | None = None) -> dict | None:
+    """The first JSON object in the text (with key `want`, if given). Tries each `{` in turn, so
+    stray braces before it ("tyres are {14} laps old") don't hide the real reply."""
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = dec.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and (want is None or want in obj):
+            return obj
+    return None
+
+
 def parse_decision(text: str | None, snap: LapSnapshot) -> Decision:
     """Turn an LLM reply into a Decision. Anything unusable means stay out, with the reason saying why."""
     if not text:
         return Decision(reason="no reply: staying out")
-    m = re.search(r"\{.*\}", text, re.S)
-    try:
-        data = json.loads(m.group(0)) if m else None
-    except json.JSONDecodeError:
-        data = None
+    data = first_json_object(text, "action") or first_json_object(text)
     if not isinstance(data, dict):
         return Decision(reason=f"unparseable reply, staying out: {text[:120]!r}")
-    action = str(data.get("action", "")).lower()
+    action = str(data.get("action", "")).strip().lower()
     reason = str(data.get("reason", ""))[:300]
     if action != "box":
         return Decision(reason=reason or "stay")

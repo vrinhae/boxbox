@@ -88,6 +88,92 @@ def test_neutralised_laps_use_field_pace_and_cheaper_stops():
     assert sim.loc[18, "lap_time"] == pytest.approx(120.0 + 0.5 * m.pit_loss * m.pit_in_share)
 
 
+def test_back_to_back_stops_pay_both_pit_losses():
+    # The replay never asks for a call on an out-lap and RaceSim refuses a stop there, so a
+    # back-to-back strategy can't sneak a second set of tyres in for the price of one stop.
+    laps, meta = synthetic_race(noise=0)
+    m = fit_race_model(laps, meta)
+    with pytest.raises(ValueError, match="already stopping"):
+        isolated(m, laps, "AAA", [Stint("MEDIUM", 18), Stint("HARD", 19), Stint("HARD", 40)])
+
+
+def test_a_real_lap_1_stop_carries_over():
+    laps, meta = synthetic_race(noise=0)
+    # Make BBB really stop at the end of lap 1 (soft -> hard), then run the rest as before.
+    b = laps.driver == "BBB"
+    laps.loc[b & (laps.lap == 1), "pit_in"] = True
+    laps.loc[b & (laps.lap >= 2), "stint"] = laps.loc[b & (laps.lap >= 2), "stint"] + 1
+    laps.loc[b & (laps.lap == 2), "pit_out"] = True
+    laps.loc[b & (laps.lap >= 2) & (laps.lap <= 12), "compound"] = "MEDIUM"
+    m = fit_race_model(laps, meta)
+    sim = RaceSim(m, laps, "BBB", traffic=False, reactive_rivals=False)
+    row = sim.step()
+    assert row["pit_out"] and row["compound"] == "MEDIUM" and row["tyre_age"] >= 1
+    res = isolated(m, laps, "BBB", [Stint("SOFT", 1), Stint("HARD", 12), Stint("HARD", 40)]).laps.set_index("lap")
+    assert res.loc[2, "compound"] == "HARD" and res.loc[2, "pit_out"]
+    # A strategy that ignores the real lap-1 stop still gets it (lap 1 is real): the real tyres.
+    res = isolated(m, laps, "BBB", [Stint("SOFT", 12), Stint("HARD", 40)]).laps.set_index("lap")
+    assert res.loc[2, "pit_out"] and res.loc[2, "compound"] == "MEDIUM"
+    with pytest.raises(ValueError, match="lap 1"):
+        RaceSim(m, laps, "AAA").lap1_stop("HARD")                     # AAA didn't stop on lap 1
+
+
+def sc_race(sc_laps=(10, 11, 12), status="SC"):
+    laps, meta = synthetic_race(noise=0, sc_laps=sc_laps)                # everyone slow (120 s) on those laps
+    laps.loc[laps.lap.isin(sc_laps), "track_status"] = status
+    m = fit_race_model(laps, meta)
+    return laps, m
+
+
+def order_at(field, lap):
+    return list(field[field.lap == lap].sort_values("lap_end").driver)
+
+
+def test_no_passing_under_the_safety_car():
+    # BBB was really behind AAA; give it the pace to drive through: under the SC it can't.
+    laps, m = sc_race()
+    m = replace(m, base={**m.base, "BBB": m.base["BBB"] - 5.0}, pass_d50=50.0, pass_scale=1e-3)
+    sim = RaceSim(m, laps, "BBB", reactive_rivals=False)
+    while sim.lap < 9:
+        sim.step()
+    before = order_at(sim.field_laps(), 9).index("BBB")
+    for _ in range(3):
+        sim.step()
+    field = sim.field_laps()
+    assert [order_at(field, lap).index("BBB") for lap in (10, 11, 12)] == [before] * 3
+
+
+def test_sc_halves_the_gap_and_vsc_keeps_it():
+    for status, keep in (("SC", simmod.SC_GAP_KEEP), ("VSC", 1.0)):
+        laps, m = sc_race(sc_laps=(10,), status=status)
+        sim = RaceSim(m, laps, "DDD", reactive_rivals=False)
+        while sim.lap < 9:
+            sim.step()
+        ahead = sim._ahead(10, status, skip_pitting=True)[0]
+        gap0 = sim.clock - sim.r_end[8, ahead]
+        sim.step()
+        gap1 = sim.clock - sim.r_end[9, ahead]
+        assert gap1 == pytest.approx(max(simmod.MIN_GAP, keep * gap0))
+
+
+def test_stop_under_sc_is_cheaper_on_both_laps_and_keeps_the_order_behind():
+    laps, m = sc_race(sc_laps=(17, 18, 19, 20))
+    green = isolated(m, laps, "AAA", [Stint("MEDIUM", 12), Stint("HARD", 40)])
+    sim = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    while sim.lap < 17:
+        sim.step()
+    sim.step(pit=True, compound="HARD")                                # in-lap 18 under SC
+    out = sim.step()                                                   # out-lap 19 under SC
+    assert out["pit_out"] and out["status"] == "SC"
+    rows = sim.ego_laps.set_index("lap")
+    follow = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    while follow.lap < 19:
+        follow.step()
+    extra = rows.loc[18:19, "lap_time"].sum() - follow.ego_laps.set_index("lap").loc[18:19, "lap_time"].sum()
+    assert 0 < extra <= simmod.NEUTRAL_PIT_FACTOR["SC"] * m.pit_loss + simmod.MIN_GAP * 4
+    assert green.laps is not None
+
+
 def test_unfitted_compound_raises():
     laps, meta = synthetic_race()
     m = fit_race_model(laps, meta)
@@ -204,6 +290,22 @@ def test_no_traffic_lets_the_ego_drive_through():
     assert res.race_time == pytest.approx(9 * 80.0)
 
 
+def test_ego_has_to_pass_a_car_on_its_out_lap():
+    # RIV stops at the end of lap 4 and rejoins 0.5 s ahead of the ego. On track it's only 0.5 s/lap
+    # slower (not enough to pass here), so the ego is held up; its stationary pit time doesn't count as pace.
+    model, laps = two_car_race(ego_pace=79.5, rival_pace=80.0, ego_behind=22.5, laps_n=10, rival_stop=4)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0).laps.set_index("lap")
+    riv = laps[laps.driver == "RIV"].set_index("lap")["lap_end"]
+    assert res.loc[5, "traffic"] > 0 and res.loc[5, "lap_end"] == pytest.approx(riv[5] + simmod.MIN_GAP)
+
+
+def test_a_missing_rival_lap_time_doesnt_trap_the_ego():
+    model, laps = two_car_race(ego_pace=79.0, rival_pace=81.0, ego_behind=0.6)
+    laps.loc[(laps.driver == "RIV") & (laps.lap == 3), "lap_time"] = np.nan
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False)
+    assert res.laps.set_index("lap").loc[6:, "traffic"].sum() == 0
+
+
 def test_rival_ahead_covers_the_ego_stop(monkeypatch):
     monkeypatch.setattr(simmod, "COVER_PROB", 1.0)
     model, laps = two_car_race(ego_pace=80.5, rival_pace=80.5, ego_behind=1.0, laps_n=20, rival_stop=10)
@@ -267,8 +369,10 @@ def test_rival_reactions_are_the_same_for_the_same_seed():
     laps, meta = synthetic_race()
     m = fit_race_model(laps, meta)
     strat = [Stint("MEDIUM", 10), Stint("HARD", 40)]
-    runs = [simulate_laps(m, laps, "AAA", strat, seed=s).covers for s in (1, 1, 2)]
-    assert runs[0] == runs[1]
+    runs = {s: [simulate_laps(m, laps, "AAA", strat, seed=s).covers for _ in range(2)] for s in range(20)}
+    assert all(a == b for a, b in runs.values())                       # same seed, same reactions
+    covered = [s for s, (a, _) in runs.items() if a]
+    assert covered and len(covered) < 20                               # some seeds cover, most don't (10%)
 
 
 def test_step_rules():
@@ -305,3 +409,40 @@ def test_lap_noise_is_seeded_and_about_the_right_size():
     green = [lap for lap in range(2, 41) if lap not in (18, 19)]
     diff = (a - clean)[green]
     assert 0.15 < diff.std() < 0.45 and abs(diff.mean()) < 0.15
+
+
+def test_field_laps_match_the_race_file_columns():
+    laps, meta = synthetic_race()
+    m = fit_race_model(laps, meta)
+    sim = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    for _ in range(5):
+        sim.step()
+    field = sim.field_laps()
+    assert list(field.columns) == list(laps.columns)
+    for col in ("tyre_age", "stint", "driver_number", "position"):
+        assert pd.api.types.is_integer_dtype(field[col]), col
+    assert field.is_accurate.dtype == bool and not field[field.lap == 1].is_accurate.any()
+
+
+def test_rivals_keep_their_own_track_status():
+    laps, meta = synthetic_race(noise=0)
+    laps.loc[(laps.driver == "CCC") & (laps.lap == 7), "track_status"] = "YELLOW"
+    m = fit_race_model(laps, meta)
+    sim = RaceSim(m, laps, "AAA", reactive_rivals=False)
+    for _ in range(7):
+        sim.step()
+    f = sim.field_laps().set_index(["driver", "lap"])
+    assert f.loc[("CCC", 7), "track_status"] == "YELLOW" and f.loc[("BBB", 7), "track_status"] == "GREEN"
+
+
+def test_status_ties_go_to_the_more_severe_status():
+    laps = pd.DataFrame({"lap": [1, 1, 1, 1], "track_status": ["GREEN", "VSC", "VSC", "GREEN"]})
+    assert simmod.field_status(laps) == {1: "VSC"}
+
+
+def test_a_rarely_run_dry_compound_borrows_the_nearest_fitted_one():
+    laps, meta = synthetic_race(noise=0)
+    # Only 12 clean laps on softs (BBB's first stint): too few to fit, but still simulatable.
+    m = fit_race_model(laps[~((laps.driver == "DDD") & (laps.compound == "SOFT"))], meta)
+    assert "SOFT" in m.wear and m.wear["SOFT"] == m.wear["MEDIUM"] and m.offset["SOFT"] == m.offset["MEDIUM"]
+    assert any("SOFT uses MEDIUM" in n for n in m.notes)
