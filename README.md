@@ -1,48 +1,162 @@
-# boxbox
+# PitWall
 
-Multi-agent LLM system that makes lap-by-lap F1 pit-stop decisions on replayed historical races. See [CLAUDE.md](CLAUDE.md) for the rules and [docs/PLAN.md](docs/PLAN.md) for tasks and owners.
+A multi-agent LLM system that makes lap-by-lap F1 pit-stop calls on replayed 2026 races. The evaluation
+asks whether it beats the team's real strategy, a rule-based baseline, a plain optimiser and a single LLM
+agent. This is a CS486 Multi-Agent Systems final project by Valarie and Aidan.
+
+Rules for contributors (human or AI) are in [CLAUDE.md](CLAUDE.md). Tasks, owners and every design decision
+are in [docs/PLAN.md](docs/PLAN.md).
+
+## How it works
+
+```
+               real race data (OpenF1)
+                        │
+        ┌───────────────┴────────────────┐
+        ▼                                ▼
+  simulator (sim/)                 snapshot at the end of lap N (data/state.py)
+  the "world": rivals replay       only what was known when our car crossed
+  their real race, our car's       the line: laps, gaps, tyres, race control,
+  laps are simulated               weather. Nothing from later laps.
+        ▲                                │
+        │                                ▼
+        │                        system.decide(snapshot)
+        │                          stay out / box + compound
+        └──────── step one lap ──────────┘
+```
+
+Each lap, the system under test gets a snapshot and answers "stay out" or "box, onto X". The simulator
+runs the lap with that call. It models:
+- tyre wear, fuel load and pit loss
+- traffic and passing
+- safety cars and penalties
+- rivals reacting to an undercut
+
+At the flag, our car is classified against the real field.
+
+**No lookahead.** Agents never see raw race data, the simulator's fitted model or later laps.
+- Snapshots are built from data cut at the moment our car crossed the line. `tests/test_no_lookahead.py`
+  checks that cutting the data changes nothing.
+- Agent code runs in a sandbox that can't read the repo.
+
+## The systems
+
+| System | What it is |
+|---|---|
+| `multi_agent` | Four LLM agents ([agents/multi.py](agents/multi.py)), described below. |
+| `single_agent` | One LLM with the same analysis tools, deciding every lap ([agents/single.py](agents/single.py)). |
+| `optimiser` | No LLM. It fits the same lap-time model as `simulate` and searches every 0/1/2-stop plan ([baselines/optimiser.py](baselines/optimiser.py)). |
+| `rule_based` | Fixed pit-wall rules ([baselines/rule_based.py](baselines/rule_based.py)): box when the tyres reach their life (a share of race distance per compound), take a cheap stop under SC/VSC, and meet the two-compound rule. |
+| `real` | The team's real strategy, replayed through the simulator. It's the reference every system is scored against. |
+
+The four agents in `multi_agent`:
+- **Race Engineer:** the coordinator. It calls only the agents a lap needs (a new rival stop, a pace drop,
+  a safety car, a planned stop coming up...). It can send a proposal back to the Strategist, at most twice,
+  and it makes the final call.
+- **Telemetry Analyst:** fits tyre wear and flags cliffs.
+- **Rival Modeler:** estimates who will pit soon and the undercut/overcut threats.
+- **Strategist:** keeps a committed Plan A plus contingencies and revises it only when beliefs change. It
+  compares plans with the `simulate` tool.
+
+The agents' tools are in [tools/](tools/):
+- Analysis tools: `query_laps`, `get_race_control`, `stint_pace`, `rival_summary`, `pit_loss_seen` and
+  `simulate`.
+- Code mode: `run_python`, which runs code in a bubblewrap sandbox with the lap-truncated data preloaded,
+  plus a shared function library (`list_functions`, `save_function`).
+
+Every LLM message, tool call and executed piece of code is logged as JSONL in `logs/`.
 
 ## Setup
 
-Requires Python 3.11+ (developed in WSL).
+You need Python 3.11+. The project is developed in WSL (Ubuntu).
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-cp .env.example .env   # then add your OpenRouter API key
+uv venv .venv && uv pip install -e ".[dev,viz]"     # or: python3 -m venv .venv && pip install -e ".[dev,viz]"
+sudo apt install bubblewrap                          # the run_python sandbox; without it its tests fail
+cp .env.example .env                                 # add your OpenRouter key and PITWALL_MODEL
 pytest
 ```
 
-The `run_python` sandbox needs bubblewrap: `sudo apt install bubblewrap`.
+LLM calls go through [OpenRouter](https://openrouter.ai) with the `openai` SDK. Set `OPENROUTER_API_KEY`
+and `PITWALL_MODEL` in `.env`.
 
-If `python3 -m venv` fails with "ensurepip is not available" (common on WSL/Ubuntu), run `sudo apt install python3-venv`, or use [uv](https://docs.astral.sh/uv/): `uv venv .venv && uv pip install -e ".[dev]"`.
+**Use `openai/gpt-6-luna` for evaluation runs.** The eval races are chosen to come after its training
+cutoff. A cheap model is fine while developing, but it makes different calls, so don't mix its results
+in. To override `.env` for a single run:
 
-LLM calls go through [OpenRouter](https://openrouter.ai). Set `OPENROUTER_API_KEY` and pick a model with `PITWALL_MODEL` in `.env`.
+```bash
+PITWALL_MODEL=openai/gpt-6-luna python -m eval.run --systems multi_agent --seeds 0
+```
+
+Rate limits and server errors are retried. A call that still fails logs an `error` event and the car
+stays out, so a run never dies mid-race.
+
+If `python3 -m venv` says "ensurepip is not available", run `sudo apt install python3-venv` or use uv.
+macOS has no bubblewrap, so everything except code mode works there.
+
+## Running
+
+One race, one driver, one system:
+
+```bash
+python -m eval.replay 2026_budapest LEC rule_based
+python -m eval.replay 2026_budapest LEC multi_agent                    # LLM: costs API credit
+python -m eval.replay 2026_budapest LEC multi_agent --routing fixed    # ablation: every agent every lap
+python -m eval.replay 2026_budapest LEC multi_agent --tools code       # ablation: run_python instead of tools
+```
+
+The evaluation harness runs the systems over the eval pairs and seeds, and scores each run against `real`.
+The pairs are races after the model's training cutoff, with three classified drivers per race from the
+front, middle and back of the order.
+
+```bash
+python -m eval.run --list                                  # the pairs
+python -m eval.run --systems rule_based optimiser          # every pair, seeds 0 1 2
+python -m eval.run --systems multi_agent --seeds 0 --tag llm
+```
+
+Results go to `results/<tag>/runs.jsonl`, which lets a crashed sweep resume, and to
+`results/<tag>/summary.csv`.
 
 ## Replay viewer
 
 ```bash
-pip install -e ".[viz]"
-streamlit run viz/app.py
+streamlit run viz/app.py                   # reads logs/
+streamlit run viz/app.py -- --logs DIR     # another log directory
 ```
 
-It reads the run logs in `logs/` only (no LLM calls): pick a race, driver and system in the sidebar, scrub through the laps, and compare against another run (by default the real strategy replayed in the simulator). Make logs with e.g. `python -m eval.run --race 2026_budapest --driver LEC --system rule_based`.
+Pick a race, driver and system, then scrub through the laps. For each lap it shows:
+- the race order
+- what triggered the agents
+- each agent's reply and tool calls
+- the Plan A in force and the call
+- the strategy against the real one
+- the gaps to the cars around us
 
-FastF1 downloads are cached in `data/cache/` and run logs go to `logs/`; both are gitignored.
+A compare tab puts two runs side by side. The viewer reads logs only and makes no LLM calls.
 
-## Project Structure
+## Data
+
+`data/races/<race_id>/` holds each race built from [OpenF1](https://openf1.org) by
+`python -m data.loader <year> <event>`: laps, race control, results and weather. It's committed so nobody
+needs a data server.
+
+FastF1 builds (`--source fastf1`) need F1 TV. They're only used locally to validate races and are never
+committed, because the repo is public.
+
+Downloads are cached in `data/cache/`. Logs and the cache are gitignored.
+
+## Layout
 
 ```
-boxbox/
-├── data/          # FastF1 loader, per-lap snapshots (schema.py), cache/
-├── sim/           # Race simulator and rival policies
-├── agents/        # One file per agent, plus the orchestration graph
-├── tools/         # Agent tools: query_laps, simulate, run_python, JSONL logging
-├── baselines/     # Rule-based and single-agent baselines
-├── eval/          # Run configs, metrics, and ablations
-├── viz/           # Streamlit replay viewer (reads logs/ only)
-├── notebooks/     # Exploration and plots
-├── tests/
-└── docs/          # PLAN.md
+data/       loader (OpenF1/FastF1), snapshot schema, get_state, built races
+sim/        race model fitting, lap-by-lap simulator, penalties, validation against real results
+agents/     LLM tool loop, single agent, multi-agent system, briefings
+tools/      agent tools, simulate, run_python sandbox, function library, JSONL logger
+library/    starter functions for the shared library
+baselines/  real strategy, rule-based, optimiser
+eval/       replay loop, eval harness
+viz/        Streamlit replay viewer
+tests/      pytest suite (sandbox tests need bubblewrap)
+docs/       PLAN.md (tasks, decisions), viewer mockup
 ```
