@@ -69,7 +69,8 @@ STRATEGIST = (
     "the tyres to the flag: every extra green-flag stop must win back more than its 22 s in tyre pace, and "
     "stopping before the tyres are worn out only makes the next stint longer. A third stop usually pays "
     "only when a safety car or VSC makes it cheap. Before adding or bringing forward a stop, compare it "
-    "with the plan that has one stop fewer. If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. <<TOOLS>> "
+    "with the plan that has one stop fewer. A plan made in the first laps is a guess: when a planned stop "
+    "comes up, also compare it with the same stop 3-5 laps later, and move it if the tyres can go further. If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. <<TOOLS>> "
     "Plans are committed: keep the current plan unless a belief has changed (tyres wearing faster or "
     "slower than planned, a safety car making a stop cheap, a rival threat), and name that belief. "
     "A stop's lap is its in-lap: to box at the end of the next lap, plan a stop on lap current+1. " + JSON_ONLY +
