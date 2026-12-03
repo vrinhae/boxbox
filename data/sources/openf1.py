@@ -25,6 +25,10 @@ NAME = "openf1"
 API = "https://api.openf1.org/v1"
 RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "cache" / "openf1"
 ENDPOINTS = ("drivers", "laps", "stints", "pit", "race_control", "weather", "session_result")
+# OpenF1 field -> our column
+SPEED_SECTOR_FIELDS = {"st_speed": "speed_trap", "i1_speed": "speed_i1", "i2_speed": "speed_i2",
+                       "duration_sector_1": "sector_1", "duration_sector_2": "sector_2", "duration_sector_3": "sector_3"}
+WEATHER_FIELDS = {"air_temperature": "air_temp", "track_temperature": "track_temp", "humidity": "humidity", "rainfall": "rainfall"}
 
 
 # ---------- Fetching ----------
@@ -141,8 +145,9 @@ def build_race(raw: dict[str, list[dict]], session: dict):
     drivers = {d["driver_number"]: d for d in raw["drivers"]}
     code = {n: d["name_acronym"] for n, d in drivers.items()}
 
-    laps = pd.DataFrame(raw["laps"])[["driver_number", "lap_number", "date_start", "lap_duration", "is_pit_out_lap"]]
-    laps = laps[laps["driver_number"].isin(code)].rename(columns={"lap_number": "lap"})
+    laps = pd.DataFrame(raw["laps"]).reindex(columns=["driver_number", "lap_number", "date_start", "lap_duration",
+                                                      "is_pit_out_lap", *SPEED_SECTOR_FIELDS])
+    laps = laps[laps["driver_number"].isin(code)].rename(columns={"lap_number": "lap", **SPEED_SECTOR_FIELDS})
     laps["date_start"] = _ts(laps["date_start"])
     laps = laps.sort_values(["driver_number", "lap"]).reset_index(drop=True)
 
@@ -208,7 +213,9 @@ def build_race(raw: dict[str, list[dict]], session: dict):
         "source": NAME,
         "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
     }
-    return finish(laps, rc, results, meta)
+    weather = pd.DataFrame(raw["weather"]).reindex(columns=["date", *WEATHER_FIELDS]).rename(columns=WEATHER_FIELDS)
+    weather["time"] = (_ts(weather["date"]) - race_start).dt.total_seconds().round(3)
+    return finish(laps, rc, results, meta, weather)
 
 
 # ---------- Season overview ----------

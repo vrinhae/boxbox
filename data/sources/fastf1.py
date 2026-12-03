@@ -31,6 +31,11 @@ CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "cache" / "fastf1"
 TRACK_CODES = {"1": TrackStatus.GREEN, "2": TrackStatus.YELLOW, "4": TrackStatus.SC, "5": TrackStatus.RED,
                "6": TrackStatus.VSC, "7": TrackStatus.VSC}  # 7 = VSC ending, still under VSC
 
+# FastF1 column -> our column
+SPEEDS = {"speed_trap": "SpeedST", "speed_i1": "SpeedI1", "speed_i2": "SpeedI2"}
+SECTORS = {"sector_1": "Sector1Time", "sector_2": "Sector2Time", "sector_3": "Sector3Time"}
+WEATHER_FIELDS = {"AirTemp": "air_temp", "TrackTemp": "track_temp", "Humidity": "humidity", "Rainfall": "rainfall"}
+
 # ClassifiedPosition letters: R retired, N not classified, W withdrawn (did not start), D/E disqualified/excluded.
 DNF, DNS, DSQ = {"R", "N"}, {"W"}, {"D", "E"}
 
@@ -97,6 +102,10 @@ def build_race(session):
         for s in laps["TrackStatus"]
     ]
     laps["source_accurate"] = laps["IsAccurate"]
+    for ours, theirs in SPEEDS.items():
+        laps[ours] = laps[theirs] if theirs in laps else float("nan")
+    for ours, theirs in SECTORS.items():
+        laps[ours] = _seconds(laps[theirs]) if theirs in laps else float("nan")
 
     # Race control: UTC timestamps, lined up with session time on the chequered flag.
     warnings = []
@@ -143,4 +152,9 @@ def build_race(session):
         "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "warnings": warnings,
     }
-    return finish(laps, rc, results, meta)
+    if weather is not None and len(weather):
+        weather = pd.DataFrame(weather).rename(columns=WEATHER_FIELDS)
+        weather["time"] = _seconds(weather["Time"] - race_start)  # session time, like the laps
+    else:
+        weather = pd.DataFrame(columns=["time", *WEATHER_FIELDS.values()])
+    return finish(laps, rc, results, meta, weather)
