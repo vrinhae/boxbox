@@ -22,8 +22,10 @@ Scores, per run:
 - vs the real result: `real_position` (official) and `dt_vs_real` (against the driver's real
   last-lap time, so it includes simulator error).
 - `neutral_finish`: the real race ended under SC/VSC/red. The simulator doesn't bunch the ego
-  up behind the safety car (#26), so places there are noise; summary.csv averages places over
-  green finishes only, times over everything.
+  up behind the safety car (#26), so places there are noise.
+- `lapped`: the driver really finished a lap or more down. The replay always runs the ego the
+  full distance and ranks it on the lead lap (#33), so its place is wrong too.
+  summary.csv averages places only over runs with neither flag; times over everything.
 """
 
 from __future__ import annotations
@@ -54,7 +56,8 @@ class Pair:
     driver: str
     real_position: int
     real_time: float          # the driver's real last lap_end, same clock as replay's race_time
-    neutral_finish: bool = False   # the real race ended under SC/VSC/red: simulated positions untrustworthy
+    neutral_finish: bool = False   # the real race ended under SC/VSC/red: simulated places untrustworthy
+    lapped: bool = False           # really finished a lap down: replay ranks the ego on the lead lap
 
 
 def eligible_races(races_dir: Path | str = RACES_DIR, cutoff: str = MODEL_CUTOFF) -> list[str]:
@@ -80,7 +83,9 @@ def pairs_for(race_id: str, races_dir: Path | str = RACES_DIR, n: int = DRIVERS_
     picks = sorted({min(k - 1, (2 * i + 1) * k // (2 * n)) for i in range(n)})   # middle of each 1/n
     last_end = laps.groupby("driver")["lap_end"].max()
     neutral = _neutral_finish(laps)
-    return [Pair(race_id, r.driver, int(r.position), round(float(last_end[r.driver]), 3), neutral)
+    full = int(results["laps"].max())
+    return [Pair(race_id, r.driver, int(r.position), round(float(last_end[r.driver]), 3), neutral,
+                 int(r.laps) < full)
             for r in ok.iloc[picks].itertuples()]
 
 
@@ -129,7 +134,7 @@ def score(r: dict, pair: Pair, real_sim: dict) -> dict:
         real_position=pair.real_position, real_time=pair.real_time,
         dt_vs_real=round(r["race_time"] - pair.real_time, 3),
         dpos_vs_real=r["position"] - pair.real_position,
-        neutral_finish=pair.neutral_finish,
+        neutral_finish=pair.neutral_finish, lapped=pair.lapped,
     )
 
 
@@ -184,20 +189,22 @@ def _expected_run_id(pair: Pair, system: str, seed: int, *, routing="event", too
 def write_summary(rows: list[dict], path: Path) -> pd.DataFrame:
     """Per system: runs, mean/median time and places vs the real strategy in the sim, win rate.
 
-    Places are averaged over green finishes only (see Pair.neutral_finish); times over every run.
+    Places are averaged only over runs whose places mean something (not Pair.neutral_finish or
+    Pair.lapped); times over every run.
     """
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
-    if "neutral_finish" not in df:
-        df["neutral_finish"] = False
+    for flag in ("neutral_finish", "lapped"):
+        if flag not in df:
+            df[flag] = False
     g = df.groupby("system")
-    green = df[~df["neutral_finish"].astype(bool)].groupby("system")
+    green = df[~(df["neutral_finish"].astype(bool) | df["lapped"].astype(bool))].groupby("system")
     summary = pd.DataFrame({
         "runs": g.size(),
         "mean_dt_vs_real_sim": g["dt_vs_real_sim"].mean().round(2),
         "median_dt_vs_real_sim": g["dt_vs_real_sim"].median().round(2),
-        "green_finish_runs": green.size(),
+        "place_scored_runs": green.size(),
         "mean_dpos_vs_real_sim": green["dpos_vs_real_sim"].mean().round(2),
         "faster_than_real_sim": g["dt_vs_real_sim"].apply(lambda s: round(float((s < 0).mean()), 2)),
         "mean_dpos_vs_real": green["dpos_vs_real"].mean().round(2),
