@@ -446,3 +446,13 @@ def test_a_rarely_run_dry_compound_borrows_the_nearest_fitted_one():
     m = fit_race_model(laps[~((laps.driver == "DDD") & (laps.compound == "SOFT"))], meta)
     assert "SOFT" in m.wear and m.wear["SOFT"] == m.wear["MEDIUM"] and m.offset["SOFT"] == m.offset["MEDIUM"]
     assert any("SOFT uses MEDIUM" in n for n in m.notes)
+
+
+def test_driver_with_no_fitted_pace_gets_a_clear_error():
+    """A lap-1 retirement has no clean laps, so no pace: say so instead of a bare KeyError."""
+    laps, meta = synthetic_race(noise=0)
+    m = fit_race_model(laps, meta)
+    ego = sorted(m.base)[0]
+    m = replace(m, base={d: v for d, v in m.base.items() if d != ego})
+    with pytest.raises(ValueError, match="no fitted pace"):
+        RaceSim(m, laps, ego)

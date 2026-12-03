@@ -119,6 +119,10 @@ class RaceSim:
     def __init__(self, model: RaceModel, laps: pd.DataFrame, driver: str, *,
                  penalties: list[Penalty] = (), traffic: bool = True,
                  reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE):
+        if driver not in model.base:
+            ran = int((laps["driver"] == driver).sum())
+            raise ValueError(f"{driver} has no fitted pace in {model.race_id} ({ran} laps in the data, no clean "
+                             "ones): can't simulate their race. A lap-1 retirement? Pick a driver who ran.")
         self.model, self.driver, self.seed, self.lap_noise = model, driver, seed, lap_noise
         self.traffic, self.reactive = traffic, reactive_rivals
         self.penalties = [p for p in penalties if p.driver == driver]
