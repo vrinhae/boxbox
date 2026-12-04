@@ -50,3 +50,25 @@ def test_sweep_scores_against_the_real_strategy_and_resumes(tmp_path):
     summary = pd.read_csv(out / "summary.csv").set_index("system")
     assert set(summary.index) == {"real", "optimiser", "rule_based"}
     assert summary.loc["real", "mean_dt_vs_real_sim"] == 0
+
+
+def test_times_compare_only_over_the_same_number_of_laps():
+    """Marina Bay HAD in Valarie's ablation: a run a lap down scored as 83.6 s 'faster'."""
+    from eval.run import Pair, score
+    pair = Pair("2026_marina_bay", "HAD", 10, 6097.2, 62)
+    real_sim = dict(position=10, race_time=6109.6, laps=62)
+    run = dict(run_id="x", system="optimiser", seed=0, position=12, race_time=6026.0, laps=61, stops=[19],
+               penalty_at_flag=0, rival_covers=[])
+    row = score(run, pair, real_sim)
+    assert row["dt_vs_real_sim"] is None and row["dt_vs_real"] is None
+    assert row["dpos_vs_real_sim"] == 2 and row["laps_down_vs_real_sim"] == 1
+    same = score({**run, "laps": 62, "race_time": 6100.0}, pair, real_sim)
+    assert same["dt_vs_real_sim"] == -9.6
+
+
+def test_safety_car_finishes_are_left_out_unless_asked_for():
+    races = ["2026_silverstone", "2026_budapest"]
+    assert {p.race_id for p in all_pairs(races)} == set(races)            # named races are kept
+    default = {p.race_id for p in all_pairs()}
+    assert "2026_silverstone" not in default and "2026_baku" not in default and "2026_budapest" in default
+    assert {p.race_id for p in all_pairs(include_neutral=True)} >= {"2026_silverstone", "2026_baku"}

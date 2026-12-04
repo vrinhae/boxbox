@@ -93,3 +93,21 @@ def test_bad_plans_come_back_as_errors_through_the_registry(tmp_path):
     assert ok["predicted_time_to_flag_s"] > 0
     ver = next((r for r in ok["rivals"] if r["driver"] == "VER"), None)
     assert ver is None or ver["assumed_stops"] == [{"lap": 33, "compound": ver["assumed_stops"][0]["compound"]}]
+
+
+def test_a_nearby_car_on_wets_keeps_its_place():
+    import dataclasses
+    from data.schema import Compound
+    snap = get_state("2026_budapest", 30, "LEC")
+    me = snap.ego
+    ahead = next(d for d in snap.drivers if d.position == me.position - 1)
+    wet = dataclasses.replace(ahead, compound=Compound.INTERMEDIATE)
+    swapped = dataclasses.replace(snap, drivers=tuple(wet if d.driver == ahead.driver else d for d in snap.drivers))
+    out = simulate(swapped, [{"lap": 45, "compound": "HARD"}])
+    assert ahead.driver not in {r["driver"] for r in out["rivals"]}
+    running = [d for d in swapped.drivers if not d.retired and d.position is not None and d.gap_to_leader is not None]
+    i = next(k for k, d in enumerate(running) if d.driver == me.driver)
+    first = min(d.position for d in running[max(0, i - 4): i + 5])
+    dry_ahead = sum(r["gap_at_flag_s"] < 0 for r in out["rivals"])
+    assert out["predicted_position"] == first + dry_ahead + 1            # the car on wets still counts ahead
+    assert "wets" in out["not_modelled"]

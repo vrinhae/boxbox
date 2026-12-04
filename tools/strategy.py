@@ -205,10 +205,13 @@ def simulate(snap: LapSnapshot, stops: list | None = None, rival_assumptions: di
     typical = _typical_stints(snap)
     running = [d for d in snap.drivers if not d.retired and d.position is not None and d.gap_to_leader is not None]
     i = next((k for k, d in enumerate(running) if d.driver == me.driver), None)
-    rivals = []
+    rivals, wet_ahead = [], 0
     if i is not None:
         for d in running[max(0, i - window): i + window + 1]:
-            if d.driver == me.driver or d.compound.value not in DRY:
+            if d.driver == me.driver:
+                continue
+            if d.compound.value not in DRY:      # no dry pace model for them: they keep their place
+                wet_ahead += d.gap_to_leader < me.gap_to_leader
                 continue
             assumed = _rival_stops(snap, d, typical, (rival_assumptions or {}).get(d.driver))
             theirs = plan_time(model, snap, d.driver, d.compound.value, d.tyre_age, assumed)
@@ -216,7 +219,7 @@ def simulate(snap: LapSnapshot, stops: list | None = None, rival_assumptions: di
             rivals.append({"driver": d.driver, "gap_now_s": round(gap_now, 1),
                            "gap_at_flag_s": round(gap_now + theirs - mine, 1),   # negative: they finish ahead
                            "assumed_stops": [{"lap": lap, "compound": c} for lap, c in assumed]})
-    ahead = sum(r["gap_at_flag_s"] < 0 for r in rivals)
+    ahead = sum(r["gap_at_flag_s"] < 0 for r in rivals) + wet_ahead
     first_in_window = min((d.position for d in running[max(0, i - window): i + window + 1]), default=me.position) \
         if i is not None else me.position
     return {
@@ -229,7 +232,8 @@ def simulate(snap: LapSnapshot, stops: list | None = None, rival_assumptions: di
                   "wear_s_per_lap": {c: round(w, 3) for c, w in model.wear.items()},
                   "offset_vs_medium_s": {c: round(o, 2) for c, o in model.offset.items()},
                   "pit_loss_s": round(model.pit_loss, 1), "notes": model.notes},
-        "not_modelled": "traffic, rivals reacting to us, future safety cars",
+        "not_modelled": "traffic, rivals reacting to us, future safety cars; nearby cars on intermediates "
+                        "or wets aren't in `rivals` and keep their current place",
     }
 
 
