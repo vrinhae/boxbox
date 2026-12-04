@@ -121,9 +121,9 @@
   },
   "rain": false,
   "source": "openf1",
-  "fetched": "2026-12-03",
+  "fetched": "2026-12-04",
   "warnings": [
-    "PER: stint 1 is 1 lap long",
+    "PER: stint 1 ended on lap 1 with no stop; moved to the stop on lap 21",
     "finishing order on track differs from official results (penalties?): HAM, LEC, BEA, ALB, SAI"
   ]
 }

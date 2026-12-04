@@ -22,10 +22,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from data.loader import read_race
+from data.loader import read_race, read_weather  # noqa: F401  (read_weather re-exported)
 from data.schema import LapSnapshot
 from eval.decision import Decision, System
-from eval.snapshot import build_snapshot
+from data.state import build_snapshot
 from sim.model import fit_race_model
 from sim.penalties import assign, time_penalties
 from sim.simulate import RaceSim, real_strategy, stop_laps
@@ -36,11 +36,6 @@ def run_id_for(race_id: str, driver: str, system: str, seed: int = 0) -> str:
     return f"{race_id}_{driver}_{system}" + (f"_s{seed}" if seed else "")
 
 
-def read_weather(race_id: str, races_dir: Path | str = Path("data/races")) -> pd.DataFrame | None:
-    """data/races/<race_id>/weather.parquet if the loader wrote one (time, air_temp, track_temp, humidity,
-    rainfall; time in seconds from the race start, like race_control). None for older builds."""
-    path = Path(races_dir) / race_id / "weather.parquet"
-    return pd.read_parquet(path) if path.exists() else None
 
 
 def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic: bool = True,
@@ -90,9 +85,20 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
     result = _classify(sim, laps, penalties, driver)
     result.update(run_id=run_id, race_id=race_id, driver=driver, system=system.name, seed=seed,
                   stops=[int(r["lap"]) for r in sim.rows if r["pit_in"] and r["lap"] > 1],
+                  compounds=_compounds_run(sim.rows),
                   rival_covers=sim.covers)
     log_event(race_id, sim.lap, "lap_state", final=True, result=result, **log)
     return result
+
+
+def _compounds_run(rows: list[dict]) -> list[str]:
+    """The ego's compounds in the order it ran them, one entry per change (for the two-compound check)."""
+    out: list[str] = []
+    for r in rows:
+        c = getattr(r["compound"], "value", r["compound"])
+        if not out or out[-1] != c:
+            out.append(str(c))
+    return out
 
 
 def _log_state(snap: LapSnapshot, race_id: str, covers: list[dict], **log) -> None:
@@ -128,6 +134,7 @@ def _classify(sim: RaceSim, laps: pd.DataFrame, penalties, driver: str) -> dict:
 
 SYSTEMS = {
     "rule_based": "baselines.rule_based:RuleBased",
+    "optimiser": "baselines.optimiser:Optimiser",
     "real": "baselines.real_strategy:RealStrategy",
     "single_agent": "agents.single:SingleAgent",
     "multi_agent": "agents.multi:MultiAgent",

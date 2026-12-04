@@ -70,6 +70,12 @@ def read_race(race_id: str, races_dir: Path | str = RACES_DIR) -> tuple[pd.DataF
     return pd.read_parquet(folder / "laps.parquet"), pd.read_parquet(folder / "race_control.parquet"), meta
 
 
+def read_weather(race_id: str, races_dir: Path | str = RACES_DIR) -> pd.DataFrame | None:
+    """weather.parquet for a built race (time on the race-control clock), or None for older builds."""
+    path = Path(races_dir) / race_id / "weather.parquet"
+    return pd.read_parquet(path) if path.exists() else None
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Build processed race files from OpenF1 or FastF1.")
     p.add_argument("year", type=int)

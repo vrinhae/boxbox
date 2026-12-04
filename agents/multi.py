@@ -95,13 +95,15 @@ ROLE_TOOLS = {
         "Telemetry Analyst": (["stint_pace", "query_laps"], "Use stint_pace (and query_laps if needed)."),
         "Rival Modeler": (["rival_summary", "query_laps", "get_race_control"],
                           "Use rival_summary (and query_laps, get_race_control if needed)."),
-        "Strategist": (["pit_loss_seen", "stint_pace", "rival_summary"],
-                       "pit_loss_seen gives this race's stop cost; stint_pace and rival_summary are there too."),
+        "Strategist": (["simulate", "pit_loss_seen", "stint_pace", "rival_summary"],
+                       "Use simulate to compare candidate plans (one call per plan) before committing; "
+                       "pit_loss_seen, stint_pace and rival_summary are there too."),
     },
     "code": {
         "Telemetry Analyst": (["run_python", "list_functions", "save_function", "query_laps"], ""),
         "Rival Modeler": (["run_python", "list_functions", "save_function", "query_laps", "get_race_control"], ""),
-        "Strategist": (["run_python", "list_functions", "save_function"], ""),
+        "Strategist": (["simulate", "run_python", "list_functions", "save_function"],
+                       "Use simulate to compare candidate plans before committing."),
     },
 }
 CODE_HINT = ("Analyse the data by writing Python with run_python. Check list_functions first and reuse "
@@ -301,7 +303,8 @@ class MultiAgent:
             tools, hint = [], ""                                  # the Engineer runs no tools or code
         else:
             tools, hint = ROLE_TOOLS[self.tools_mode][agent]
-            hint = hint or CODE_HINT
+            if self.tools_mode == "code":
+                hint = f"{CODE_HINT} {hint}".strip()
         text = ask(prompt, snap, client=self.client, model=self.model, agent=agent, run_id=self.run_id,
                    log_dir=self.log_dir, max_rounds=4 if self.tools_mode == "code" else 3,
                    system=role.replace("<<TOOLS>>", hint), tools=tools,

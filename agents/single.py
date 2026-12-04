@@ -24,7 +24,8 @@ ROLE = (
     "safety car or VSC, an undercut on a close car ahead, or the rule that a dry race must use at "
     "least two different compounds (one stop to a different compound satisfies it). "
     "If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. "
-    "Use the tools if the briefing isn't enough. " + DECISION_FORMAT
+    "Use the tools if the briefing isn't enough; simulate predicts your time to the flag and finishing "
+    "place for a plan of stops, so compare a few plans with it before boxing. " + DECISION_FORMAT
 )
 MEMORY = 4   # own recent calls shown each lap
 

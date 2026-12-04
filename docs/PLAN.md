@@ -5,9 +5,9 @@ Owners: **Valarie**, **Aidan**. Update this file in the same PR as the work it d
 ## Current week: Week 1
 
 ### Aidan: data layer
-- [ ] `data/loader.py`: load the first 2026 race (see decisions log) from OpenF1, clean it, save per-lap parquet to `data/races/<race_id>/` (committed; `data/cache/` holds raw downloads and stays gitignored)
-- [ ] `data/state.py`: `get_state(race_id, lap, ego_driver) -> LapSnapshot`
-- [ ] `tests/test_no_lookahead.py`: snapshot at lap N contains nothing after lap N
+- [x] `data/loader.py`: load the first 2026 race (see decisions log) from OpenF1, clean it, save per-lap parquet to `data/races/<race_id>/` (committed; `data/cache/` holds raw downloads and stays gitignored)
+- [x] `data/state.py`: `get_state(race_id, lap, ego_driver) -> LapSnapshot`
+- [x] `tests/test_no_lookahead.py`: snapshot at lap N contains nothing after lap N
 - [ ] Notebook: lap time vs tyre age per compound (inputs for the week 2 sim fit)
 
 Done when `get_state("2026_<race>", 20, "VER")` returns a correct snapshot and the test passes.
@@ -30,7 +30,11 @@ Shared contract: `data/schema.py` (`LapSnapshot`). Changes to it get their own s
 
 ```python
 # data/state.py (Aidan)
-def get_state(race_id: str, lap: int, ego_driver: str) -> LapSnapshot: ...
+def get_state(race_id: str, lap: int, ego_driver: str, *, field=None) -> LapSnapshot: ...  # field=sim.field_laps() in a replay
+build_snapshot(field_laps, race_control, meta, lap, ego, weather=None) -> LapSnapshot      # what get_state and replay call
+
+# tools/strategy.py (Aidan, #29): the agents' own model, fitted from the snapshot only (never sim/)
+fit_pace(snap) -> PaceModel; simulate(snap, stops, rival_assumptions) -> dict; best_plans(snap) -> [(time, [(lap, compound)])]
 
 # tools/query.py (Valarie): take a snapshot, never touch raw race data or the cache
 def query_laps(snap: LapSnapshot, driver: str | None = None, last_n: int | None = None) -> list[dict]: ...
@@ -48,7 +52,10 @@ class System(Protocol):                                   # eval/decision.py
     name: str
     def decide(self, snap: LapSnapshot) -> Decision: ... # Decision(box, compound, reason): box = next lap is the in-lap
 replay(race_id, driver, system, *, seed=0) -> dict        # position, race_time, stops, rival_covers; logs decision + lap_state per lap
-# eval/snapshot.py: build_snapshot(field_laps, race_control, meta, lap, ego), interim until get_state (#3)
+# eval/snapshot.py: re-exports data.state.build_snapshot (kept for old imports)
+
+# eval/run.py (Aidan, #28): python -m eval.run --systems rule_based optimiser --seeds 0 1 2 [--tag NAME] [--list]
+all_pairs() -> [Pair]; sweep(pairs, systems, seeds, out_dir=...) -> rows   # results/<tag>/runs.jsonl + summary.csv
 
 # tools/jsonl_log.py (Valarie)
 def log_event(race_id: str, lap: int, event: str, *, run_id: str | None = None, **fields) -> None: ...  # writes logs/<run_id>.jsonl; event types: see Replay viewer
@@ -99,8 +106,7 @@ Not in the Must tier: build v1 only once the Must items are done (end of week 5)
 
 Raised but not decided. Decide together, then move the outcome to the decisions log and delete the question here.
 
-### Q2. Loader should take any race (Aidan; #2)
-We want a historical library to browse old races, not just one test race. Write the loader as e.g. `load_race(year, event)` rather than hard-coding Bahrain. No extra work if done from the start.
+None right now.
 
 ## Decisions log
 - 2026-10-15: ~~First race is 2023 Bahrain~~ (replaced 2026-11-06: post-cutoff 2026 races, see below).
@@ -126,6 +132,16 @@ We want a historical library to browse old races, not just one test race. Write 
 - 2026-12-02: Only Plan A adds stops. The Race Engineer can't box off-plan unless the SC/VSC is out, the Telemetry Analyst flags a cliff, the last lap shows a pace drop, or the two-compound rule is at risk; any other extra stop goes back to the Strategist as a send-back ("the Engineer wants to box: revise Plan A or explain why not"), within the usual 2, and happens only if the Strategist revises Plan A. A plain refusal was tried first and cost 6.5 s on Budapest: the Strategist had wrongly dropped the second stop and the Engineer's call to box was right. On Budapest the Engineer added a stop to "cover" VER against the Strategist's no-stop plan, because of a stale gap (next item). Not a cap on stop count: a safety car or rain can still justify a third stop.
 - 2026-12-02: Snapshot gaps that contradict the running order are dropped (None, shown as unknown). A car still in the pit lane when the ego crosses the line hasn't finished the lap, so its last crossing put it 7 s *ahead* of cars it was now behind; that gave a −7 s gap, which the undercut trigger read as "within 1.5 s". Real timing also shows no gap until the car crosses again.
 - 2026-12-02: Agents see the weather: `LapSnapshot.weather` is one `WeatherReading` per lap so far (air/track temp °C, humidity, rainfall), sliced by time like race control so nothing after the ego crossed the line. The briefing gives track and air temperature, the trend over the last 10 laps and rain; run_python gets a `weather` DataFrame. Read from `data/races/<race_id>/weather.parquet` (columns `time` in seconds from the race start like race_control, `air_temp`, `track_temp`, `humidity`, `rainfall`), which the loader doesn't write yet (#38, Aidan); without it there's no weather line. The simulator doesn't model temperature: wear is fitted per race, so each race's conditions are already in its numbers, but a track cooling during the race doesn't change wear (too few races to fit wear per °C honestly; a limitation for the report).
+- 2026-12-03: Loader takes any race (was Q2): `python -m data.loader <year> <event> [--source openf1|fastf1]`. Nine 2026 races are built and committed (Spielberg, Silverstone, Spa, Budapest, Zandvoort, Monza, Madrid, Baku, Marina Bay; #27). OpenF1 2026 sends red flags as category "Other" with "RED FLAG" in the message and no flag value; a red flag now runs to the next standing/rolling start, and a VSC to the TRACK CLEAR after "VSC ENDING" (or 60 s after it if none comes).
+- 2026-12-03: Evaluation model is `openai/gpt-6-luna`, training cutoff 18 May 2026 (was Q7), so every race above is eligible.
+- 2026-12-03: Optimiser baseline (was Q6, #30): `--system optimiser` (`baselines/optimiser.py`), no LLM. Each lap it fits the agents' model (`tools/strategy.py`) on the snapshot, searches every plan with up to two more stops on the compounds seen so far, and boxes if the best plan's next stop is the next lap. It answers whether LLM agents beat plain search with the same information.
+- 2026-12-03: Viewer (was Q5): full design. Race/driver/system pickers built from `logs/`, a button that runs a missing combination on demand (`eval.run`), and what-if runs for drivers who retired (shown as what-ifs, never scored).
+- 2026-12-03: Track status in snapshots comes from race control messages seen by the time the ego crossed the line (`data/state.py`), per lap and car, not from the lap number's field-wide status, which showed a VSC deployed 24 s after LEC finished Budapest lap 55. `tests/test_no_lookahead.py` checks every snapshot equals one built from data cut at that moment.
+- 2026-12-03: The Strategist's `simulate` tool uses its own model fitted from the snapshot (`tools/strategy.py`), never the simulator: ridge least squares toward priors (pace per driver, compound offset, wear, fuel, pit loss from stops seen so far), so early laps lean on the priors and report low confidence. Rivals are assumed to keep to one more stop if they still need a compound. SC/VSC stops cost 0.5/0.6 of the pit loss.
+- 2026-12-03: Eval harness (`eval/run.py`, #28): races after the model cutoff, except races that finished under SC (Silverstone, Baku: the order freezes behind the safety car and finish times pin to the car ahead, so strategies can't be told apart; `--include-neutral` keeps them); three drivers per race (front, middle and back of the official order among classified finishers the simulator can model who stopped at least once), 21 pairs; seeds 0, 1, 2; every system scored against the real strategy replayed with the same seed. Race times are compared only over the same number of laps: a run that ends a lap down (#33) is scored on places only, since subtracting times over different lap counts made Marina Bay HAD look 84 s faster (#41). Runs append to `results/<tag>/runs.jsonl` and a rerun skips what's there, so an interrupted LLM sweep resumes.
+- 2026-12-04: The single agent gets `simulate` too, on purpose: `ANALYSIS_TOOLS` is every tool except `run_python` and the library, and its prompt now says what `simulate` is for. Both systems then have the same information and tools, so the comparison measures roles, routing and the committed plan, not tool access. `simulate` keeps nearby cars on intermediates or wets in their current place (it has no wet pace model).
+- 2026-12-04: OpenF1 sometimes ends stint 1 on lap 1 although the car stopped later (the pit endpoint has the real stop): 2026 Marina Bay HAD, ALO, STR and Budapest PER. The loader now moves that tyre change to the first stop with no stint boundary, only when there was no stop on lap 1, and warns in meta.json. Before, the real strategy met the two-compound rule for free and lost its real stop (why Valarie's ablation dropped Marina Bay HAD); HAD's real strategy now replays to its real P10.
+- 2026-12-04: The harness checks the two-compound rule, since neither the simulator nor the replay does (`penalty_at_flag` is race-control time penalties only). Replay results list the compounds the ego ran; a dry race finished on one dry compound (inters or wets lift the rule) is `rule_broken`, counted in summary.csv and scored on neither time nor place. Prompted by e636c22 on #35, whose nearest-compound fallback can turn a planned HARD stop into MEDIUM->MEDIUM at Marina Bay (no one ran HARD). Both baselines: 0 of 63 runs broke it.
 - 2026-12-03: The reference refits the real tyres, used sets included (`Decision.start_age`); fitting new ones made it up to 8 s too fast (Budapest VER). A lapped ego is classified laps down: its race ends at its first crossing after the winner takes the flag (results carry `laps` and `laps_down`). The rule-based fallback picks only compounds run so far, never its only compound when two are still needed, in a fixed order.
 - 2026-12-03: LLM failures don't end a run: rate limits, 5xx and connection errors are retried twice (2 s, 6 s), then the agent stays out and an `error` event is logged. A dry compound some cars ran but on fewer than 15 clean laps borrows the nearest fitted compound's numbers (noted in the model), so a system can always fit any compound the race has seen instead of crashing the replay.
 - 2026-12-03: Agents only get, and can only call, their own tools: a call to a tool an agent wasn't given is refused and logged, and the single agent gets the analysis tools, not `run_python` (keeps the tools-vs-code ablation clean). No tool error ends a run; it goes back to the LLM. Saved library functions record the race and run that saved them; a run sees its own and other races' functions, never another run's from the same race (a function can hard-code that race's future, e.g. `return 34  # SC lap`), and a rerun starts with an empty library. Off-plan stop reasons (SC/VSC, cliff, pace drop, tyre rule) are checked from the snapshot, so fixed routing gets them too; a stop the Strategist proposes for next lap and the Engineer boxes for happens even without a plan revision; after an unplanned or missed stop the next plan is taken as new.
@@ -135,4 +151,3 @@ We want a historical library to browse old races, not just one test race. Write 
 - 2026-12-03: Ablation results (`docs/ablation-results.md`): 9 pairs x {normal, fixed routing, code mode}, seed 0, GPT-6 Luna, final instructions. Marina Bay HAD left out (data: an unrecorded lap-1 tyre change then a 61-lap soft stint, which no system can match). Silverstone and Baku left out of the pair choice (SC finish: the order freezes, so times pin to the car ahead). Lapped runs score on place only: `eval/run.py` subtracts race times over different lap counts (#41). All three versions are close to the real strategy (medians +0.1 / +0.1 / +1.8 s). Fixed routing is slightly best on the mean (-1.1 s, 7/8 same or better place) at ~3x the tokens of event routing, mostly from Spa COL and Monza; at Monza event routing was triggered by the red flag but treated it as an undercut question only (the instructions name SC/VSC as cheap stops, not red flags). Code mode is weakest (+4.1 s mean) and uses ~40% more tokens than the tools. One seed: indications, not significance.
 - 2026-12-04: Final evaluation (`docs/final-results.md`): all five systems on the harness's 21 pairs x 3 seeds (315 runs, GPT-6 Luna, final instructions, red-flag fix). Median time vs the real strategy: multi_agent +1.5 s, optimiser +2.4 s, single_agent +4.4 s, rule_based +6.7 s; mean +4.4 / +2.0 / +6.7 / +11.8 s. Paired, multi_agent is 2.6 s faster than single_agent on average (faster in 62% of 52 pairs; Wilcoxon p = 0.14) and stops less (1.59 vs 2.22). No system beats the real teams overall; Monza (lap-3 red flag) costs every system 15-38 s. A Plan-A stop to a compound nobody has run now takes the nearest one run (Marina Bay has no HARD running).
 - 2026-12-04: A stop to a tyre nobody has run yet (Plan A's HARD at Marina Bay 2026, where no one ran HARD) fits the nearest compound someone has run, but while the ego has used only one dry compound never that one: HAD on MEDIUM gets SOFT, not MEDIUM again, which would break the two-compound rule. Applies to Plan-A stops and to the Engineer's box calls (which used to stay out when the planned tyre wasn't available).
-- TODO: evaluation model and its training cutoff (decides which 2026 races are eligible).
