@@ -141,7 +141,18 @@ def score(r: dict, pair: Pair, real_sim: dict) -> dict:
         dt_vs_real=round(r["race_time"] - pair.real_time, 3) if same_as_real else None,
         dpos_vs_real=r["position"] - pair.real_position,
         neutral_finish=pair.neutral_finish,
+        compounds=r.get("compounds"), rule_broken=_breaks_two_compound_rule(r.get("compounds")),
     )
+
+
+def _breaks_two_compound_rule(compounds: list[str] | None) -> bool:
+    """A dry race finished on one dry compound (a DSQ in F1). Inters or wets lift the rule.
+    The sim doesn't enforce it, so the harness flags it. False if the run didn't record compounds."""
+    if not compounds:
+        return False
+    if any(c in ("INTERMEDIATE", "WET") for c in compounds):
+        return False
+    return len({c for c in compounds if c in ("SOFT", "MEDIUM", "HARD")}) < 2
 
 
 def sweep(pairs: list[Pair], systems: list[str], seeds=SEEDS, *, out_dir: Path | str, log_dir: Path | str = "logs",
@@ -199,15 +210,19 @@ def write_summary(rows: list[dict], path: Path) -> pd.DataFrame:
 
     Times are averaged over runs that did as many laps as the real strategy (`time_scored_runs`);
     places over every run, except races that finished under SC (Pair.neutral_finish), if included.
+    Runs that broke the two-compound rule (`rule_broken`) are counted but scored on neither.
     """
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
-    if "neutral_finish" not in df:
-        df["neutral_finish"] = False
+    for col in ("neutral_finish", "rule_broken"):
+        if col not in df:
+            df[col] = False
+        df[col] = df[col].fillna(False).astype(bool)
     df["dt_vs_real_sim"] = pd.to_numeric(df["dt_vs_real_sim"], errors="coerce")
+    df.loc[df["rule_broken"], "dt_vs_real_sim"] = float("nan")
     g = df.groupby("system")
-    green = df[~df["neutral_finish"].astype(bool)].groupby("system")
+    green = df[~df["neutral_finish"] & ~df["rule_broken"]].groupby("system")
     timed = g["dt_vs_real_sim"]
     summary = pd.DataFrame({
         "runs": g.size(),
@@ -221,6 +236,7 @@ def write_summary(rows: list[dict], path: Path) -> pd.DataFrame:
         "mean_dpos_vs_real": green["dpos_vs_real"].mean().round(2),
         "mean_stops": g["stops"].apply(lambda s: round(float(s.map(len).mean()), 2)),
         "penalised": g["penalty_at_flag"].apply(lambda s: int((s > 0).sum())),
+        "rule_broken": g["rule_broken"].sum().astype(int),
     }).reset_index()
     summary.to_csv(path, index=False, quoting=csv.QUOTE_MINIMAL)
     return summary

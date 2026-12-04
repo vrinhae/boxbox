@@ -85,9 +85,20 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
     result = _classify(sim, laps, penalties, driver)
     result.update(run_id=run_id, race_id=race_id, driver=driver, system=system.name, seed=seed,
                   stops=[int(r["lap"]) for r in sim.rows if r["pit_in"] and r["lap"] > 1],
+                  compounds=_compounds_run(sim.rows),
                   rival_covers=sim.covers)
     log_event(race_id, sim.lap, "lap_state", final=True, result=result, **log)
     return result
+
+
+def _compounds_run(rows: list[dict]) -> list[str]:
+    """The ego's compounds in the order it ran them, one entry per change (for the two-compound check)."""
+    out: list[str] = []
+    for r in rows:
+        c = getattr(r["compound"], "value", r["compound"])
+        if not out or out[-1] != c:
+            out.append(str(c))
+    return out
 
 
 def _log_state(snap: LapSnapshot, race_id: str, covers: list[dict], **log) -> None:

@@ -72,3 +72,26 @@ def test_safety_car_finishes_are_left_out_unless_asked_for():
     default = {p.race_id for p in all_pairs()}
     assert "2026_silverstone" not in default and "2026_baku" not in default and "2026_budapest" in default
     assert {p.race_id for p in all_pairs(include_neutral=True)} >= {"2026_silverstone", "2026_baku"}
+
+
+def test_one_compound_dry_finishes_are_flagged_and_not_scored(tmp_path):
+    """The sim doesn't enforce the two-compound rule; e636c22 could plan MEDIUM->MEDIUM at Marina Bay."""
+    from eval.run import Pair, score, write_summary
+    pair = Pair("2026_marina_bay", "HAD", 10, 6097.2, 62)
+    real_sim = dict(position=10, race_time=6109.6, laps=62)
+    run = dict(run_id="x", system="multi_agent", seed=0, position=8, race_time=6090.0, laps=62, stops=[30],
+               penalty_at_flag=0, rival_covers=[])
+    broken = score({**run, "compounds": ["MEDIUM"]}, pair, real_sim)
+    legal = score({**run, "compounds": ["MEDIUM", "SOFT"], "race_time": 6110.6, "position": 11}, pair, real_sim)
+    wet = score({**run, "compounds": ["INTERMEDIATE"], "race_time": 6111.6}, pair, real_sim)
+    assert broken["rule_broken"] and not legal["rule_broken"] and not wet["rule_broken"]
+    assert not score(run, pair, real_sim)["rule_broken"]        # old rows without compounds
+    s = write_summary([broken, legal], tmp_path / "summary.csv").iloc[0]
+    assert s["rule_broken"] == 1 and s["time_scored_runs"] == 1 and s["place_scored_runs"] == 1
+    assert s["mean_dt_vs_real_sim"] == 1.0 and s["mean_dpos_vs_real_sim"] == 1.0
+
+
+def test_replay_records_the_compounds_run():
+    from eval.replay import _compounds_run
+    rows = [dict(compound="MEDIUM")] * 3 + [dict(compound="SOFT")] * 2 + [dict(compound="SOFT")]
+    assert _compounds_run(rows) == ["MEDIUM", "SOFT"]

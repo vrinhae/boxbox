@@ -22,5 +22,6 @@ def test_full_replay_is_legal_and_deterministic(tmp_path):
     runs = [replay("2026_budapest", "VER", load_system("optimiser"), log_dir=tmp_path) for _ in range(2)]
     assert runs[0] == runs[1]
     assert 1 <= len(runs[0]["stops"]) <= 3
-    assert runs[0]["penalty_at_flag"] == 0          # two-compound rule met
+    assert len(set(runs[0]["compounds"])) >= 2      # two-compound rule met
+    assert runs[0]["penalty_at_flag"] == 0
     assert runs[0]["position"] >= 1
