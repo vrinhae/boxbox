@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-FALLBACK_MODEL = "openai/gpt-4o-mini"
+FALLBACK_MODEL = "openai/gpt-6-luna"   # development and evaluation model: docs/PLAN.md decisions log
 _ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 

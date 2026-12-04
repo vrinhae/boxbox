@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 from data.schema import LapSnapshot
@@ -28,6 +29,26 @@ SYSTEM_PROMPT = (
 )
 
 
+RETRY_DELAYS = (2.0, 6.0)   # seconds before the 2nd and 3rd attempt on a rate limit or server error
+
+
+def _transient(e: Exception) -> bool:
+    status = getattr(e, "status_code", None)
+    return (status is not None and (status == 429 or status >= 500)) or type(e).__name__ in (
+        "RateLimitError", "APIConnectionError", "APITimeoutError", "InternalServerError")
+
+
+def _create(client, **kw):
+    """chat.completions.create, retried on 429/5xx/connection errors; anything else is raised."""
+    for attempt, delay in enumerate((*RETRY_DELAYS, None)):
+        try:
+            return client.chat.completions.create(**kw)
+        except Exception as e:      # noqa: BLE001  classified below
+            if delay is None or not _transient(e):
+                raise
+            time.sleep(delay)
+
+
 def ask(
     question: str,
     snap: LapSnapshot,
@@ -38,14 +59,17 @@ def ask(
     run_id: str | None = None,
     log_dir: Path | str = DEFAULT_LOG_DIR,
     max_rounds: int = 5,
+    system: str | None = None,
 ) -> str:
+    """Answer `question` about `snap`. system replaces the default instructions (agents
+    pass their role), used as given."""
     if client is None or model is None:
         from agents.llm import default_model, get_client
         client = client or get_client()
         model = model or default_model()
 
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT.format(
+        {"role": "system", "content": system or SYSTEM_PROMPT.format(
             lap=snap.lap, total=snap.total_laps, race=snap.race_id, ego=snap.ego_driver)},
         {"role": "user", "content": question},
     ]
@@ -55,7 +79,7 @@ def ask(
         # On the last round the tools stay listed (the history contains tool calls),
         # but tool_choice="none" makes the LLM answer with what it already has.
         extra = {"tool_choice": "none"} if final else {}
-        reply = client.chat.completions.create(model=model, messages=messages, tools=TOOL_SPECS, **extra)
+        reply = _create(client, model=model, messages=messages, tools=TOOL_SPECS, **extra)
         msg = reply.choices[0].message
         calls = msg.tool_calls or []
         usage = getattr(reply, "usage", None)  # some OpenRouter providers omit it

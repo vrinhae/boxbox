@@ -48,6 +48,8 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
     run_id = run_id or run_id_for(race_id, driver, system.name, seed)
     log = dict(run_id=run_id, log_dir=log_dir)
     (Path(log_dir) / f"{run_id}.jsonl").unlink(missing_ok=True)   # a rerun replaces the old log
+    if hasattr(system, "start"):      # LLM systems log their messages into the same run
+        system.start(run_id=run_id, log_dir=log_dir)
 
     covers_logged = 0
     snap = build_snapshot(sim.field_laps(), rc, meta, 1, driver)
@@ -114,7 +116,11 @@ def _classify(sim: RaceSim, laps: pd.DataFrame, penalties, driver: str) -> dict:
                 penalty_at_flag=sim.pending_penalty)
 
 
-SYSTEMS = {"rule_based": "baselines.rule_based:RuleBased", "real": "baselines.real_strategy:RealStrategy"}
+SYSTEMS = {
+    "rule_based": "baselines.rule_based:RuleBased",
+    "real": "baselines.real_strategy:RealStrategy",
+    "single_agent": "agents.single:SingleAgent",
+}
 
 
 def load_system(name: str, **kw) -> System:

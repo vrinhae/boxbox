@@ -17,7 +17,7 @@ from typing import Any
 
 # The six event types the replay viewer understands. Rejecting anything else
 # catches typos like "tool_cal" at the call site instead of in the viewer.
-EVENT_TYPES = frozenset({"lap_state", "route", "agent_msg", "tool_call", "plan", "decision"})
+EVENT_TYPES = frozenset({"lap_state", "route", "agent_msg", "tool_call", "plan", "decision", "error"})   # error: a failed LLM call the run survived
 
 DEFAULT_LOG_DIR = Path("logs")
 

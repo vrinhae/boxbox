@@ -440,6 +440,14 @@ def test_status_ties_go_to_the_more_severe_status():
     assert simmod.field_status(laps) == {1: "VSC"}
 
 
+def test_a_rarely_run_dry_compound_borrows_the_nearest_fitted_one():
+    laps, meta = synthetic_race(noise=0)
+    # Only 12 clean laps on softs (BBB's first stint): too few to fit, but still simulatable.
+    m = fit_race_model(laps[~((laps.driver == "DDD") & (laps.compound == "SOFT"))], meta)
+    assert "SOFT" in m.wear and m.wear["SOFT"] == m.wear["MEDIUM"] and m.offset["SOFT"] == m.offset["MEDIUM"]
+    assert any("SOFT uses MEDIUM" in n for n in m.notes)
+
+
 def test_stop_called_under_a_red_flag_is_a_free_tyre_change():
     """The field is in the pit lane for the stoppage: boxing then changes tyres before the restart
     at no cost, instead of paying for a stop on the laps after it (Zandvoort 2026, lap 2)."""
