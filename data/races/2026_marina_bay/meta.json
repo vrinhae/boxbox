@@ -121,10 +121,10 @@
   },
   "rain": false,
   "source": "openf1",
-  "fetched": "2026-12-03",
+  "fetched": "2026-12-04",
   "warnings": [
-    "ALO: stint 1 is 1 lap long",
-    "HAD: stint 1 is 1 lap long",
-    "STR: stint 1 is 1 lap long"
+    "HAD: stint 1 ended on lap 1 with no stop; moved to the stop on lap 33",
+    "ALO: stint 1 ended on lap 1 with no stop; moved to the stop on lap 35",
+    "STR: stint 1 ended on lap 1 with no stop; moved to the stop on lap 26"
   ]
 }

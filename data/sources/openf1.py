@@ -177,6 +177,35 @@ def status_periods(race_control: pd.DataFrame, until: pd.Timestamp | None = None
     return sorted(periods, key=lambda p: p[0])
 
 
+def repair_lap1_stints(stints: list[dict], pits: list[dict]) -> tuple[list[dict], list[tuple[int, int]]]:
+    """Move a phantom lap-1 tyre change to the stop it really belongs to.
+
+    OpenF1 sometimes ends stint 1 on lap 1 although the car didn't stop there: the pit
+    endpoint has the real stop later, with no stint boundary at it (2026 Marina Bay HAD,
+    ALO, STR; Budapest PER). Left alone, the car runs its second compound from lap 2, the
+    real strategy meets the two-compound rule for free, and the real stop is lost.
+    Only stint 1 is moved, only when no stop was made on lap 1, and only to the first stop
+    that no stint ends at and that falls inside stint 2. Returns (stints, [(driver_number, lap)]).
+    """
+    out = [dict(s) for s in stints]
+    repaired = []
+    for number in {s["driver_number"] for s in out}:
+        mine = sorted((s for s in out if s["driver_number"] == number and s["lap_start"] is not None
+                       and s["lap_end"] is not None), key=lambda s: s["stint_number"])
+        if len(mine) < 2 or mine[0]["lap_end"] != 1 or mine[1]["lap_start"] != 2:
+            continue
+        stops = sorted(p["lap_number"] for p in pits if p["driver_number"] == number and p["lap_number"] is not None)
+        if 1 in stops:
+            continue
+        ends = {s["lap_end"] for s in mine}
+        free = [lap for lap in stops if lap not in ends and lap < mine[1]["lap_end"]]
+        if not free:
+            continue
+        mine[0]["lap_end"], mine[1]["lap_start"] = free[0], free[0] + 1
+        repaired.append((number, free[0]))
+    return out, sorted(repaired)
+
+
 def build_race(raw: dict[str, list[dict]], session: dict):
     """Raw OpenF1 responses -> (laps, race_control, results, meta). Pure: no network or files."""
     drivers = {d["driver_number"]: d for d in raw["drivers"]}
@@ -202,8 +231,9 @@ def build_race(raw: dict[str, list[dict]], session: dict):
     laps["lap_end"] = (laps["end"] - race_start).dt.total_seconds().round(3)
 
     # Tyres from stints.
+    stints, repaired = repair_lap1_stints(raw["stints"], raw["pit"])
     laps["compound"], laps["stint"], laps["tyre_age"] = Compound.UNKNOWN.value, 0, 0
-    for s in raw["stints"]:
+    for s in stints:
         if s["lap_start"] is None or s["lap_end"] is None:
             continue
         rows = (laps["driver_number"] == s["driver_number"]) & laps["lap"].between(s["lap_start"], s["lap_end"])
@@ -249,6 +279,8 @@ def build_race(raw: dict[str, list[dict]], session: dict):
         "rain": any(w.get("rainfall") for w in raw["weather"]),
         "source": NAME,
         "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "warnings": [f"{code.get(n, n)}: stint 1 ended on lap 1 with no stop; moved to the stop on lap {lap}"
+                     for n, lap in repaired],
     }
     weather = pd.DataFrame(raw["weather"]).reindex(columns=["date", *WEATHER_FIELDS]).rename(columns=WEATHER_FIELDS)
     weather["time"] = (_ts(weather["date"]) - race_start).dt.total_seconds().round(3)
