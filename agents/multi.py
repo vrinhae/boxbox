@@ -372,8 +372,11 @@ class MultiAgent:
                                    "none and there's no SC/VSC, cliff, pace drop or tyre-rule reason: staying out")
         if str(verdict.get("action", "")).lower() == "box":
             comp = str(verdict.get("compound") or (due or {}).get("compound") or "").upper()
+            if comp in {c.value for c in DRY} and comp not in allowed:
+                comp = _seen_compound(comp, snap)          # a tyre nobody has run: the sim can't model it
             if comp in allowed:
-                self._take_stop(snap.lap + 1, planned=bool(due and due["compound"] == comp))
+                planned = bool(due and _seen_compound(due["compound"], snap) == comp)
+                self._take_stop(snap.lap + 1, planned=planned)
                 return Decision(box=True, compound=comp, reason=reason or "Race Engineer: box")
             return Decision(reason=f"Race Engineer asked to box for {comp or 'no compound'}, not available: staying out")
         if "error" in verdict or not verdict:
@@ -416,11 +419,16 @@ def _stops(proposal, snap: LapSnapshot) -> list[dict]:
 
 def _seen_compound(comp: str, snap: LapSnapshot) -> str:
     """A dry compound someone has run in this race so far: `comp` if so, else the nearest one
-    (SOFT < MEDIUM < HARD; ties go harder). The simulator can't model a tyre nobody ran."""
+    (SOFT < MEDIUM < HARD; ties go harder). The simulator can't model a tyre nobody ran.
+    While we've used only one dry compound, the substitute is never that one: swapping a
+    planned HARD for the MEDIUM we're on would break the two-compound rule (Marina Bay 2026)."""
     order = [c.value for c in DRY]
     seen = {r.compound.value for r in snap.history if r.compound in DRY}
     if comp in seen or not seen:
         return comp
+    used = {c.value for c in snap.ego.compounds_used if c in DRY}
+    if len(used) < 2 and seen - used:
+        seen -= used
     return min(seen, key=lambda c: (abs(order.index(c) - order.index(comp)), -order.index(c)))
 
 
