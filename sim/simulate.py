@@ -10,9 +10,15 @@ Every other car replays its real laps, with two exceptions:
   real races). Its later laps are adjusted with the lap-time model for the tyre
   change. Rivals never react to each other; their real laps already include that.
 
-Neutralised laps (SC, VSC, red flag) take the field's real median lap time, and
-stops under them are cheaper. Time penalties are paid at the next stop after
-they're given, else at the flag (sim/penalties.py).
+Neutralised laps (SC, VSC, red flag): no passing. Under a VSC the ego keeps its gap
+to the car ahead; under an SC or red flag the gap halves each lap (the field bunches
+up), down to MIN_GAP. Both measured on 9 races (see SC_GAP_KEEP). The leader takes
+the field's real median lap time. Stops under them are cheaper. Time penalties are
+paid at the next stop after they're given, else at the flag (sim/penalties.py).
+
+A real stop at the end of lap 1 (lap 1 is always replayed from real data) carries
+over: the ego starts lap 2 on the tyres it really fitted, unless a strategy says
+otherwise.
 
 Not modelled: the ego holding rivals up, being lapped, damage, retirements.
 
@@ -41,6 +47,19 @@ NEUTRAL_PIT_FACTOR = {"SC": 0.5, "VSC": 0.6, "RED": 0.0}
 
 MIN_GAP = 0.5          # s: closest the ego can follow a car it can't pass
 PASS_COST = 0.3        # s: time lost making a pass
+# Gap to the car ahead after one SC lap, as a share of the gap before. 9 races (2026),
+# 137 car pairs on SC laps with neither car pitting: median 0.52 (large gaps shrink
+# faster). On VSC laps gaps hold: median 1.03 over 269 pairs. Passes: 1 and 9.
+SC_GAP_KEEP = 0.5
+# A lap counts as neutralised for the ego if the field ran it this much slower than its
+# usual green pace, whatever the label: restarts after a red flag (labelled YELLOW at
+# Monza, 158 s against 89 s) and laps where the label changed partway round the field.
+SLOW_FIELD = 1.10
+# Under the SC a car this much slower than the field's lap isn't in the queue (damage, a
+# stop on track: Baku 2026 COL, 251 s against a 145 s median) and holds nobody up. Not lower:
+# SC queues themselves vary (Silverstone 2026: 110-171 s on one lap).
+CRAWLING = 1.50
+SEVERITY = {"RED": 4, "SC": 3, "VSC": 2, "YELLOW": 1, "GREEN": 0}
 
 LAP_NOISE = 0.3        # s: sd of the ego's lap-to-lap variation on green laps (real laps jump around too)
 
@@ -72,8 +91,13 @@ def stop_laps(strategy: list[Stint]) -> list[int]:
 
 
 def field_status(laps: pd.DataFrame) -> dict[int, str]:
-    """Track status per lap as most of the field saw it."""
-    return laps.groupby("lap")["track_status"].agg(lambda s: s.mode().iloc[0]).to_dict()
+    """Track status per lap as most of the field saw it; a tie goes to the more severe status
+    (not alphabetical). The simulator's physics only: agents get status from race control."""
+    def pick(s: pd.Series) -> str:
+        counts = s.value_counts()
+        top = counts[counts == counts.max()].index
+        return max(top, key=lambda x: SEVERITY.get(x, 0))
+    return laps.groupby("lap")["track_status"].agg(pick).to_dict()
 
 
 def _normal(seed: int, *key) -> float:
@@ -95,11 +119,18 @@ class RaceSim:
     def __init__(self, model: RaceModel, laps: pd.DataFrame, driver: str, *,
                  penalties: list[Penalty] = (), traffic: bool = True,
                  reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE):
+        if driver not in model.base:
+            ran = int((laps["driver"] == driver).sum())
+            raise ValueError(f"{driver} has no fitted pace in {model.race_id} ({ran} laps in the data, no clean "
+                             "ones): can't simulate their race. A lap-1 retirement? Pick a driver who ran.")
         self.model, self.driver, self.seed, self.lap_noise = model, driver, seed, lap_noise
         self.traffic, self.reactive = traffic, reactive_rivals
         self.penalties = [p for p in penalties if p.driver == driver]
         self.status = field_status(laps)
         self.neutral_time = laps.groupby("lap")["lap_time"].median().to_dict()
+        green = [t for lap, t in self.neutral_time.items() if self.status.get(lap) == "GREEN" and lap > 1]
+        typical = float(np.median(green)) if green else np.inf
+        self.slow = {lap for lap, t in self.neutral_time.items() if lap > 1 and t > SLOW_FIELD * typical}
         self.total = model.total_laps
 
         # Rivals' laps as (lap x driver) arrays; row i is lap i + 1. Reactive covers edit them.
@@ -117,6 +148,9 @@ class RaceSim:
         self.r_stint = pv("stint").to_numpy(float, copy=True)
         self.r_comp = pv("compound").to_numpy(object, copy=True)
         self.r_age = pv("tyre_age").to_numpy(float, copy=True)
+        self.r_status = pv("track_status").to_numpy(object, copy=True)   # each car's own, unchanged by covers
+        self.numbers = (laps.drop_duplicates("driver").set_index("driver")["driver_number"].to_dict()
+                        if "driver_number" in laps else {})
         self.covers: list[dict] = []     # rival reactions, for logs and the viewer
 
         first = laps[(laps["driver"] == driver) & (laps["lap"] == 1)].iloc[0]
@@ -124,6 +158,14 @@ class RaceSim:
         self.clock = float(first["lap_end"])
         self.compound, self.age, self.stint = first["compound"], int(first["tyre_age"]), int(first["stint"])
         self._next_tyres = None          # set by a pit: (compound, start_age, stint) for the out-lap
+        nxt = laps[(laps["driver"] == driver) & (laps["lap"] == 2)]
+        n = nxt.iloc[0] if len(nxt) else None
+        # A real stop at the end of lap 1 (flagged as an in-lap, or a new stint on lap 2): lap 2 is
+        # its out-lap on the tyres really fitted, unless a strategy picks others (lap1_stop).
+        self.lap1_stopped = n is not None and (bool(first["pit_in"]) or bool(n["pit_out"])
+                                               or int(n["stint"]) != int(first["stint"]))
+        if self.lap1_stopped:
+            self._next_tyres = (n["compound"], int(n["tyre_age"]) - 1, int(n["stint"]))
         self.served_upto = 0             # penalties announced on or before this lap are paid
         self.pending_penalty = 0.0
         self.rows = [dict(lap=1, lap_time=float(first["lap_time"]), lap_end=self.clock, compound=self.compound,
@@ -144,32 +186,48 @@ class RaceSim:
         lap, m = self.lap + 1, self.model
         pit = pit and lap < self.total            # no stop on the last lap
         out = self._next_tyres is not None
-        status = self.status.get(lap, "GREEN")
+        status = self._status_for(lap)
 
+        # Red flag: the field is already in the pit lane for the stoppage, so a stop called now is a
+        # free tyre change before the restart (new tyres from this lap, no in- or out-lap). Calling
+        # it before the red flag was shown would need lookahead.
+        red_change = pit and status == "RED" and self.rows[-1]["status"] == "RED"
+        if red_change:
+            self.rows[-1]["pit_in"] = True
+            self._next_tyres = (compound, start_age, self.stint + 1)
+            out, pit = True, False
         if out:
             self.compound, self.age, self.stint = self._next_tyres
             self._next_tyres = None
         self.age += 1
-        if status in NEUTRAL:
-            t = self.neutral_time[lap]
+        neutral = status in NEUTRAL or lap in self.slow
+        if neutral:   # without traffic the ego is alone on track: just the field's pace
+            t = self._neutral_time(lap, status) if self.traffic else float(self.neutral_time[lap])
+            # Catching the queue can't be quicker than a racing lap.
+            t = max(t, m.lap_time(self.driver, self.compound, self.age, lap))
         else:
             t = m.lap_time(self.driver, self.compound, self.age, lap)
             t += self.lap_noise * _normal(self.seed, "lap", self.driver, lap)
 
+        # Each part of a stop is charged on its own lap, at that lap's neutral discount. A lap
+        # that is both an out-lap and an in-lap (back-to-back stops) pays both parts.
+        loss = m.pit_loss * NEUTRAL_PIT_FACTOR.get(status, 1.0)
         pen = 0.0
-        if pit or out:
-            stop_lap = lap if pit else lap - 1
-            loss = m.pit_loss * NEUTRAL_PIT_FACTOR.get(self.status.get(stop_lap, "GREEN"), 1.0)
-            t += loss * (m.pit_in_share if pit else 1 - m.pit_in_share)
         if out:
+            t += loss * (1 - m.pit_in_share)
             # The car is held in the box, which is past the timing line: the out-lap pays.
-            pen = self._take_penalties(lap - 1)
+            pen = 0.0 if red_change else self._take_penalties(lap - 1)   # penalties can't be served under red
             t += pen
+        if pit:
+            t += loss * m.pit_in_share
 
         start_clock = self.clock
         held = 0.0
-        if self.traffic and status not in NEUTRAL:
-            end = self._traffic(lap, self.clock + t)
+        if neutral and self.traffic:
+            end = max(self.clock + t, self._no_passing(lap))
+            held, t = end - (self.clock + t), end - self.clock
+        elif self.traffic:
+            end = self._traffic(lap, self.clock + t, status)
             held = end - (self.clock + t)
             t = end - self.clock
 
@@ -195,21 +253,65 @@ class RaceSim:
         """Penalties announced so far and not yet paid (added at the flag if no stop follows)."""
         return sum(p.seconds for p in self.penalties if self.served_upto < p.lap <= self.lap)
 
+    # ---- neutralised laps ----------------------------------------------------------
+    def _ahead(self, lap: int, status: str, *, skip_pitting: bool) -> list[int]:
+        """Rivals on track ahead of the ego as this lap starts, closest first. A car on its
+        out-lap only counts once it has left the pit lane (start + its out-lap pit time)."""
+        i, j = lap - 1, lap - 2
+        start = self.r_end[j].copy()
+        out_extra = self.model.pit_loss * (1 - self.model.pit_in_share) * NEUTRAL_PIT_FACTOR.get(status, 1.0)
+        start[self.r_pit_out[i]] += out_extra
+        order = np.argsort(-np.nan_to_num(start, nan=-np.inf))
+        crawl = CRAWLING * self.neutral_time.get(lap, np.inf)
+        return [k for k in order
+                if start[k] < self.clock and not np.isnan(self.r_end[i, k]) and not np.isnan(self.r_time[i, k])
+                and not (skip_pitting and (self.r_pit_in[i, k] or self.r_pit_out[i, k] or self.r_time[i, k] > crawl))]
+
+    def _status_for(self, lap: int) -> str:
+        """Track status the ego meets on this lap: the car just ahead of it on track saw the
+        same flags (statuses change partway round the field). The leader gets the field's."""
+        ahead = self._ahead(lap, "GREEN", skip_pitting=False)
+        if ahead:
+            st = self.r_status[lap - 1, ahead[0]]
+            if isinstance(st, str):
+                return st
+        return self.status.get(lap, "GREEN")
+
+    def _neutral_time(self, lap: int, status: str) -> float:
+        """Behind the SC/VSC: follow the car ahead (VSC keeps the gap, SC halves it)."""
+        ahead = self._ahead(lap, status, skip_pitting=True)
+        if not ahead:
+            return float(self.neutral_time[lap])            # leading the field: real field pace
+        k = ahead[0]
+        gap = self.clock - self.r_end[lap - 2, k]
+        keep = gap if status == "VSC" else max(MIN_GAP, SC_GAP_KEEP * gap)
+        return float(self.r_end[lap - 1, k] + keep - self.clock)
+
+    def _no_passing(self, lap: int) -> float:
+        """Earliest lap end that passes nobody who was ahead and stayed on track."""
+        ahead = self._ahead(lap, self._status_for(lap), skip_pitting=True)
+        return max((self.r_end[lap - 1, k] + MIN_GAP for k in ahead), default=-np.inf)
+
     # ---- traffic -----------------------------------------------------------------
-    def _traffic(self, lap: int, free_end: float) -> float:
-        """Ego's lap end after dealing with cars ahead on the same lap."""
-        i, j = lap - 1, lap - 2                     # array rows for `lap` and `lap - 1`
-        start_prev = self.r_end[j]
+    def _traffic(self, lap: int, free_end: float, status: str = "GREEN") -> float:
+        """Ego's lap end after dealing with cars ahead on the same lap, including cars on
+        their in- or out-lap (slow, so usually passed, but they cost a pass)."""
+        i = lap - 1
         free_time = free_end - self.clock
-        ahead = [k for k in np.argsort(-np.nan_to_num(start_prev, nan=-np.inf))  # closest car ahead first
-                 if start_prev[k] < self.clock and not np.isnan(self.r_end[i, k])
-                 and not self.r_pit_in[i, k] and not self.r_pit_out[i, k]]
+        ahead = self._ahead(lap, status, skip_pitting=False)
         end = free_end
+        loss = self.model.pit_loss * NEUTRAL_PIT_FACTOR.get(status, 1.0)
         for k in ahead:
-            car_end = self.r_end[i, k]
+            # Where the car is on track, not in the pit lane: a car on its in-lap turns off
+            # before the line (its lap ends inside the pit lane, `in_part` later), so it can
+            # only hold the ego up until then.
+            in_part = loss * self.model.pit_in_share * self.r_pit_in[i, k]
+            out_part = loss * (1 - self.model.pit_in_share) * self.r_pit_out[i, k]
+            car_end = self.r_end[i, k] - in_part
             if end >= car_end + MIN_GAP:
                 break                               # doesn't catch it, nor anyone further ahead
-            chance = self.model.pass_chance(self.r_time[i, k] - free_time)
+            # Pace on track: an in- or out-lap's time includes the pit lane, which isn't speed.
+            chance = self.model.pass_chance(self.r_time[i, k] - in_part - out_part - free_time)
             if _chance(self.seed, "pass", self.rivals[k], lap) < chance:
                 end += PASS_COST                    # gets past: check the next car
             else:
@@ -286,6 +388,13 @@ class RaceSim:
         """True after an in-lap: the next lap is the out-lap, so there's no call to make."""
         return self._next_tyres is not None
 
+    def lap1_stop(self, compound: str, start_age: int = 0) -> None:
+        """Choose the tyres for a stop at the end of lap 1. Lap 1 is real, so only a driver who
+        really stopped then can; the in-lap's pit time is already in the real lap 1."""
+        if self.lap != 1 or not self.lap1_stopped:
+            raise ValueError("only a real stop at the end of lap 1 can be given tyres")
+        self._next_tyres = (compound, start_age, self.stint + 1)
+
     # ---- results -----------------------------------------------------------------
     @property
     def ego_laps(self) -> pd.DataFrame:
@@ -299,14 +408,21 @@ class RaceSim:
             frames.append(pd.DataFrame(dict(
                 driver=d, lap=np.arange(1, self.total + 1), lap_time=self.r_time[:, k], lap_end=self.r_end[:, k],
                 compound=self.r_comp[:, k], tyre_age=self.r_age[:, k], stint=self.r_stint[:, k],
-                pit_in=self.r_pit_in[:, k], pit_out=self.r_pit_out[:, k])).dropna(subset=["lap_end"]))
-        ego = self.ego_laps.drop(columns=["status", "penalty", "traffic", "real"]).assign(driver=self.driver)
+                pit_in=self.r_pit_in[:, k], pit_out=self.r_pit_out[:, k],
+                track_status=self.r_status[:, k])).dropna(subset=["lap_end"]))
+        ego = (self.ego_laps.rename(columns={"status": "track_status"})
+               .drop(columns=["penalty", "traffic", "real"]).assign(driver=self.driver))
         out = pd.concat(frames + [ego], ignore_index=True)
         out = out[out["lap"] <= self.lap].copy()
         out["lap_start"] = out["lap_end"] - out["lap_time"]
-        out["track_status"] = out["lap"].map(self.status)
+        out["driver_number"] = out["driver"].map(self.numbers).fillna(0).astype(int)
+        out["tyre_age"], out["stint"] = out["tyre_age"].astype(int), out["stint"].astype(int)
+        out["pit_in"], out["pit_out"] = out["pit_in"].astype(bool), out["pit_out"].astype(bool)
         out["position"] = out.groupby("lap")["lap_end"].rank(method="first").astype(int)
-        return out.sort_values(["lap", "position"]).reset_index(drop=True)
+        out["is_accurate"] = ~(out["pit_in"] | out["pit_out"] | (out["lap"] == 1) | (out["track_status"] != "GREEN"))
+        cols = ["driver", "driver_number", "lap", "lap_time", "lap_start", "lap_end", "position", "compound",
+                "tyre_age", "stint", "pit_in", "pit_out", "track_status", "is_accurate"]   # as in laps.parquet
+        return out.sort_values(["lap", "position"]).reset_index(drop=True)[cols]
 
 
 @dataclass(frozen=True)
@@ -332,6 +448,9 @@ def simulate_laps(model: RaceModel, laps: pd.DataFrame, driver: str, strategy: l
     if strategy[0].compound != sim.compound:
         raise ValueError(f"{driver} started on {sim.compound}, strategy starts on {strategy[0].compound}")
     stops = {st.end_lap: nxt for st, nxt in zip(strategy, strategy[1:])}
+    if 1 in stops:                                   # stop at the end of (real) lap 1
+        nxt = stops[1]
+        sim.lap1_stop(nxt.compound, nxt.start_age)
     while sim.lap < to_lap:
         nxt = stops.get(sim.lap + 1)
         sim.step(pit=nxt is not None, compound=nxt.compound if nxt else None,

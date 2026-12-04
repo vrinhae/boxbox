@@ -93,10 +93,20 @@ def run_python(snap: LapSnapshot, code: str, *, timeout: float = TIMEOUT_S, memo
         # The child sets its own memory/CPU/file-size limits first thing (thread-safe, unlike preexec_fn).
         cmd = _bwrap_cmd(work) + [sys.executable, "-I", f"{BOX_WORK}/runner.py", BOX_WORK, str(memory_mb),
                                   str(int(timeout) + 1)]
+        # Output goes to files in the workdir, so the child's 1 MB file-size limit caps it too
+        # (a pipe has no limit); no stdin.
+        out_f, err_f = Path(work, "stdout.txt"), Path(work, "stderr.txt")
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env={})   # no API keys
+            with out_f.open("w") as out_h, err_f.open("w") as err_h:
+                p = subprocess.run(cmd, stdout=out_h, stderr=err_h, stdin=subprocess.DEVNULL,
+                                   timeout=timeout, env={})   # no API keys
         except subprocess.TimeoutExpired:
             return {"error": f"timed out after {timeout} s"}
+        stdout = out_f.read_text(errors="replace")
+        p = subprocess.CompletedProcess(cmd, p.returncode, stdout, err_f.read_text(errors="replace"))
+        # Past the 1 MB limit: Python ignores SIGXFSZ, so the write fails with EFBIG instead.
+        if p.returncode != 0 and ("File too large" in p.stderr or p.returncode in (-25, 153)):
+            return {"error": "output over 1 MB: print less, or return a summary in `result`"}
     out, result = p.stdout, None
     if "\n__RESULT__" in out:
         out, raw = out.rsplit("\n__RESULT__", 1)

@@ -122,3 +122,19 @@ def test_code_tool_calls_are_logged_with_the_code(tmp_path):
     assert events[0]["tool"] == "run_python" and events[0]["args"]["code"] == "result = lap"
     assert events[0]["result"]["result"] == 14
     assert events[1]["tool"] == "save_function" and events[1]["result"]["saved"] == "gap_trend"
+
+
+def test_agent_code_cant_switch_the_hook_off():
+    r = run_python(SNAP, "import sys; m = sys.modules['__main__']; m.BLOCKED = (); m.WORK = '/'\n"
+                         "import subprocess; subprocess.run(['ls'])")
+    assert "not allowed" in r.get("error", ""), r
+
+
+def test_huge_output_is_stopped_at_the_file_limit():
+    r = run_python(SNAP, "print('x' * 5_000_000)")
+    assert "over 1 MB" in r.get("error", "") and "result" not in r
+
+
+def test_code_gets_no_stdin():
+    r = run_python(SNAP, "import sys; result = sys.stdin.read()")
+    assert r.get("result") == "" or "error" in r

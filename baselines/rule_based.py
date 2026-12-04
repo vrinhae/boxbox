@@ -7,9 +7,9 @@ Checked in this order at the end of every lap (box = next lap is the in-lap):
    CHEAP_MIN_LEFT laps left, box.
 4. Tyre life: box when tyres reach their life for this race (a share of race distance:
    soft 30%, medium 45%, hard 60%).
-Next tyres: the softest compound whose life covers the laps left (hard if none does),
-switching if needed so the race uses two compounds, picked only from compounds the
-field has run this race (teams know their allocation; the snapshot shows what's used).
+Next tyres: from the compounds the field has run this race (teams know their allocation;
+the snapshot shows what's used), leaving out our only compound so far when the race must
+still use a second one: the softest whose life covers the laps left, else the hardest.
 """
 
 from __future__ import annotations
@@ -47,12 +47,13 @@ class RuleBased:
 
     def _box(self, snap: LapSnapshot, left: int, why: str) -> Decision:
         me = snap.ego
-        available = {r.compound for r in snap.history} & set(ORDER)
         on_new = left - 1                          # the in-lap is still on the old set
-        want = next((c for c in ORDER if LIFE_SHARE[c] * snap.total_laps >= on_new), Compound.HARD)
         used = set(me.compounds_used) & set(ORDER)
-        if used == {want}:                         # would break the two-compound rule
-            want = Compound.MEDIUM if want != Compound.MEDIUM else Compound.HARD
-        if want not in available:                  # not run by anyone yet: nearest that has been
-            want = min(available, key=lambda c: abs(ORDER.index(c) - ORDER.index(want)), default=want)
+        # Only compounds someone has run this race (in ORDER, so ties don't depend on set order),
+        # and not the only one we've used if that would break the two-compound rule.
+        options = [c for c in ORDER if any(r.compound == c for r in snap.history)] or [me.compound]
+        if len(used) < 2 and len(options) > 1:
+            options = [c for c in options if c not in used] or options
+        lasts = [c for c in options if LIFE_SHARE[c] * snap.total_laps >= on_new]
+        want = lasts[0] if lasts else options[-1]  # softest that lasts, else the hardest there is
         return Decision(box=True, compound=want.value, reason=f"{why}; fit {want.value} for {on_new} laps")

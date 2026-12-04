@@ -22,6 +22,8 @@ Logs: route (triggers, agents), agent_msg (with negotiation round), tool_call, p
 
 from __future__ import annotations
 
+import shutil
+
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -63,7 +65,12 @@ RIVALS = (
 STRATEGIST = (
     "You are the Strategist on an F1 pit wall. You own Plan A: the remaining planned stops (in-lap "
     "number and tyres to fit) plus contingencies. Most races need one or two stops; a stop costs about "
-    "22 s; a dry race must use two different compounds. If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. <<TOOLS>> "
+    "22 s; a dry race must use two different compounds. Plan the fewest stops that meet that rule and get "
+    "the tyres to the flag: every extra green-flag stop must win back more than its 22 s in tyre pace, and "
+    "stopping before the tyres are worn out only makes the next stint longer. A third stop usually pays "
+    "only when a safety car or VSC makes it cheap. Before adding or bringing forward a stop, compare it "
+    "with the plan that has one stop fewer. A plan made in the first laps is a guess: when a planned stop "
+    "comes up, also compare it with the same stop 3-5 laps later, and move it if the tyres can go further. If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. <<TOOLS>> "
     "Plans are committed: keep the current plan unless a belief has changed (tyres wearing faster or "
     "slower than planned, a safety car making a stop cheap, a rival threat), and name that belief. "
     "A stop's lap is its in-lap: to box at the end of the next lap, plan a stop on lap current+1. " + JSON_ONLY +
@@ -153,11 +160,17 @@ class MultiAgent:
         self.run_id, self.log_dir = run_id, log_dir
         if self.tools_mode == "code":
             from tools.library import Library
-            # Fresh library per run unless a shared one is given (cross-race memory).
-            self.library = Library(self.library_dir or Path(log_dir) / f"{run_id}_library")
+            # Fresh library per run (a rerun starts empty, like its log) unless a shared one is
+            # given for cross-race memory; the Library hides same-race functions from other runs.
+            own = Path(log_dir) / f"{run_id}_library"
+            if not self.library_dir:
+                shutil.rmtree(own, ignore_errors=True)
+            self.library = Library(self.library_dir or own)   # race set on the first lap (decide)
 
     # ---- each lap ------------------------------------------------------------------
     def decide(self, snap: LapSnapshot) -> Decision:
+        if self.library is not None and self.library.race_id is None:
+            self.library.race_id = snap.race_id       # hides other runs' functions from this race
         triggers = self._triggers(snap)
         self.prev = snap
         if not triggers:
@@ -191,15 +204,18 @@ class MultiAgent:
             else:
                 feedback = str(verdict.get("question") or "please justify the plan")
 
-        self._adopt(snap, proposal)
-        return self._final(snap, verdict, emergency)
+        # After a stop Plan A didn't have, or with a planned stop missed, the old plan is void:
+        # take the Strategist's new one even without keep_plan:false and a belief change.
+        replan = any(t.startswith(("we just made an unplanned stop", "plan out of date")) for t in triggers)
+        agreed = self._boxes_now(snap, proposal)    # both the Strategist and Engineer want this stop
+        self._adopt(snap, proposal, force=replan)
+        return self._final(snap, verdict, emergency, agreed=agreed)
 
     def _boxes_now(self, snap: LapSnapshot, proposal: dict | None) -> bool:
         """Plan A, or the Strategist's proposal this lap, has a stop at the end of this lap."""
         if self.plan and self.plan.due(snap.lap):
             return True
-        stops = (proposal or {}).get("stops") or []
-        return any(str(s.get("lap")) == str(snap.lap + 1) for s in stops if isinstance(s, dict))
+        return any(s["lap"] == snap.lap + 1 for s in _stops(proposal, snap))
 
     # ---- routing -------------------------------------------------------------------
     def _triggers(self, snap: LapSnapshot) -> list[str]:
@@ -225,16 +241,25 @@ class MultiAgent:
         pitted = [r.driver for r in snap.history if r.lap == snap.lap and r.pit_in and r.driver in nearby]
         if pitted:
             t.append(f"nearby rival pitted: {', '.join(pitted)}")
-        clean = [r.lap_time for r in snap.laps_for(me.driver) if r.is_accurate and r.lap_time]
-        if len(clean) >= 6 and clean[-1] > sorted(clean[-6:-1])[2] + PACE_DROP_S:
-            t.append(f"pace drop: last lap {clean[-1] - sorted(clean[-6:-1])[2]:.1f} s off our recent pace")
+        t += [x for x in (self._pace_drop(snap),) if x]
         t += self._undercut_range(snap)
-        used = {c for c in me.compounds_used if c in DRY}
-        if len(used) < 2 and snap.laps_remaining <= 8 and not (self.plan and self.plan.stops):
-            t.append("two-compound rule not met and no stop planned")
+        t += [x for x in (self._rule_risk(snap),) if x]
         if not t and snap.lap - self.last_routed >= HEARTBEAT:
             t.append("routine check-in")
         return t
+
+    @staticmethod
+    def _pace_drop(snap: LapSnapshot) -> str | None:
+        clean = [r.lap_time for r in snap.laps_for(snap.ego_driver) if r.is_accurate and r.lap_time]
+        if len(clean) >= 6 and clean[-1] > sorted(clean[-6:-1])[2] + PACE_DROP_S:
+            return f"pace drop: last lap {clean[-1] - sorted(clean[-6:-1])[2]:.1f} s off our recent pace"
+        return None
+
+    def _rule_risk(self, snap: LapSnapshot) -> str | None:
+        used = {c for c in snap.ego.compounds_used if c in DRY}
+        if len(used) < 2 and snap.laps_remaining <= 8 and not (self.plan and self.plan.stops):
+            return "two-compound rule not met and no stop planned"
+        return None
 
     def _undercut_range(self, snap: LapSnapshot) -> list[str]:
         """A car newly within UNDERCUT_GAP_S: a different car than last time, or one that had
@@ -312,46 +337,38 @@ class MultiAgent:
         return self._ask("Race Engineer", ENGINEER, prompt, snap, rnd)
 
     # ---- plan and final call -------------------------------------------------------
-    def _adopt(self, snap: LapSnapshot, proposal: dict | None) -> None:
-        """Take the Strategist's plan if it's new, or revised with a stated belief change."""
-        if not proposal or "error" in proposal:
+    def _adopt(self, snap: LapSnapshot, proposal: dict | None, *, force: bool = False) -> None:
+        """Take the Strategist's plan if it's new, revised with a stated belief change, or forced
+        (the old plan is void after an unplanned or missed stop)."""
+        if not isinstance(proposal, dict) or "error" in proposal:
             return
-        stops = []
-        for s in proposal.get("stops") or []:
-            try:
-                lap, comp = int(s["lap"]), str(s["compound"]).upper()
-            except (KeyError, TypeError, ValueError):
-                continue
-            if snap.lap < lap < snap.total_laps and comp in {c.value for c in DRY}:
-                stops.append({"lap": lap, "compound": comp})
-        new = self.plan is None or any(s["lap"] <= snap.lap for s in self.plan.stops)
-        revise = not proposal.get("keep_plan", True) and str(proposal.get("belief_change", "")).strip()
+        stops = _stops(proposal, snap)
+        new = self.plan is None or force or any(s["lap"] <= snap.lap for s in self.plan.stops)
+        revise = proposal.get("keep_plan", True) is False and str(proposal.get("belief_change") or "").strip()
         if not (new or revise):
             return                                               # committed: no stated reason, no change
         old = self.plan
-        self.plan = Plan(sorted(stops, key=lambda s: s["lap"]), [str(c) for c in proposal.get("contingencies") or []],
-                         snap.lap, str(proposal.get("belief_change") or proposal.get("reason") or "")[:200])
+        reason = str(proposal.get("belief_change") or proposal.get("reason") or "")[:200]
+        self.plan = Plan(stops, _texts(proposal.get("contingencies")), snap.lap, reason)
         self._log("plan", snap, plan_a=self.plan.stops, contingencies=self.plan.contingencies,
                   reason=self.plan.reason, revised=old is not None)
 
-    @staticmethod
-    def _emergency(snap: LapSnapshot, triggers: list[str], reports: dict) -> str | None:
-        """A reason the Engineer may box off-plan: anything else has to go through a revised Plan A."""
+    def _emergency(self, snap: LapSnapshot, triggers: list[str], reports: dict) -> str | None:
+        """A reason the Engineer may box off-plan: anything else has to go through a revised Plan A.
+        Checked from the snapshot, not the triggers, so fixed routing gets the same reasons."""
         if snap.track_status in NEUTRAL:
             return f"{snap.track_status.value} out"
         if (reports.get("Telemetry Analyst") or {}).get("cliff") is True:
             return "tyre cliff"
-        for t in triggers:
-            if t.startswith(("pace drop", "two-compound rule")):
-                return t
-        return None
+        return self._pace_drop(snap) or self._rule_risk(snap)
 
-    def _final(self, snap: LapSnapshot, verdict: dict | None, emergency: str | None = None) -> Decision:
+    def _final(self, snap: LapSnapshot, verdict: dict | None, emergency: str | None = None, *,
+               agreed: bool = False) -> Decision:
         verdict = verdict or {}
         reason = str(verdict.get("reason") or "")[:300]
         allowed = {r.compound.value for r in snap.history if r.compound in DRY}
         due = self.plan.due(snap.lap) if self.plan else None
-        if str(verdict.get("action", "")).lower() == "box" and not due and not emergency:
+        if str(verdict.get("action", "")).lower() == "box" and not due and not emergency and not agreed:
             # Plan A has no stop here and nothing forces one, and the Strategist didn't revise
             # it when asked (see decide): a stop costs ~22 s, so stay out.
             return Decision(reason=f"Race Engineer wanted an unplanned stop ({reason or 'no reason'}); Plan A has "
@@ -377,3 +394,33 @@ class MultiAgent:
 
     def _log(self, event: str, snap: LapSnapshot, **fields) -> None:
         log_event(snap.race_id, snap.lap, event, run_id=self.run_id, log_dir=self.log_dir, system=self.name, **fields)
+
+
+def _stops(proposal, snap: LapSnapshot) -> list[dict]:
+    """The proposal's stops as [{"lap", "compound"}], future laps and dry compounds only, sorted.
+    Tolerates what LLMs send: a single stop as a dict, a bare number, junk entries."""
+    raw = (proposal or {}).get("stops") if isinstance(proposal, dict) else None
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for s in raw:
+        if not isinstance(s, dict):
+            continue
+        try:
+            lap, comp = int(s["lap"]), str(s["compound"]).upper()
+        except (KeyError, TypeError, ValueError):
+            continue
+        if snap.lap < lap < snap.total_laps and comp in {c.value for c in DRY}:
+            out.append({"lap": lap, "compound": comp})
+    return sorted(out, key=lambda s: s["lap"])
+
+
+def _texts(raw) -> list[str]:
+    """A list of strings from a list, a single string, or nothing."""
+    if isinstance(raw, str):
+        return [raw] if raw.strip() else []
+    if isinstance(raw, list):
+        return [str(x) for x in raw if str(x).strip()]
+    return []

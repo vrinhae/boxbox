@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 import pandas as pd
 
 from agents.multi import MultiAgent
+from data.schema import TrackStatus
 from eval.replay import replay
 from tests.fixtures.synthetic_race import TOTAL, synthetic_race
 from tools.jsonl_log import read_events
@@ -187,3 +188,117 @@ def test_engineer_off_plan_stop_goes_back_to_the_strategist_who_can_revise(tmp_p
     r, events, _ = run(tmp_path, Persuadable(stop=18, rogue_box={30}), routing="fixed")
     assert r["stops"] == [18, 31]
     assert [e["lap"] for e in events if e["event"] == "plan" and e["revised"]] == [30]
+
+
+# ---- review fixes (#35) ------------------------------------------------------------------
+
+def test_tool_errors_come_back_to_the_llm_instead_of_crashing(tmp_path, monkeypatch):
+    from tests.fixtures.fake_snapshot import fake_snapshot
+    from tools.registry import run_tool
+    import tools.sandbox as sb
+    snap = fake_snapshot(14)
+    r = run_tool("stint_pace", {"driver": "ZZZ"}, snap, agent="Telemetry Analyst", run_id="t", log_dir=tmp_path)
+    assert "error" in r
+    monkeypatch.setattr(sb.shutil, "which", lambda name: None)          # no bubblewrap on this machine
+    r = run_tool("run_python", {"code": "result = 1"}, snap, agent="Strategist", run_id="t", log_dir=tmp_path)
+    assert "bubblewrap" in r["error"]
+
+
+def test_agents_only_get_and_can_only_call_their_tools(tmp_path):
+    from agents.single import SingleAgent
+    seen, called = [], []
+
+    class Sneaky:
+        """Lists the tools it's offered, then calls run_python anyway."""
+        def __init__(self):
+            self.chat = NS(completions=NS(create=self._create))
+
+        def _create(self, **kw):
+            seen.append({t["function"]["name"] for t in kw.get("tools", [])})
+            if len(seen) % 2:
+                call = NS(id="c1", function=NS(name="run_python", arguments='{"code": "result = 1"}'))
+                return NS(choices=[NS(message=NS(content=None, tool_calls=[call]))], usage=None)
+            return reply({"action": "stay", "reason": "x"})
+
+    laps, meta = synthetic_race()
+    agent = SingleAgent(client=Sneaky(), model="fake")
+    r = replay("synthetic", "AAA", agent, data=(laps, pd.DataFrame(columns=RC_COLS), meta), log_dir=tmp_path,
+               reactive_rivals=False)
+    assert "run_python" not in seen[0] and "stint_pace" in seen[0]
+    calls = [e for e in read_events(tmp_path / f"{r['run_id']}.jsonl") if e["event"] == "tool_call"]
+    assert calls and all("isn't one of your tools" in e["result"]["error"] for e in calls)
+
+
+GOOD_FN = 'def sc_lap():\n    """Lap the safety car came out."""\n    return 34\n'
+
+
+def test_saved_functions_dont_leak_into_reruns_or_other_runs_of_the_same_race(tmp_path):
+    from tests.fixtures.fake_snapshot import fake_snapshot
+    from tools.library import Library
+    snap = fake_snapshot(18)                                            # the fake race
+    shared = tmp_path / "shared"
+    first = Library(shared, race_id=snap.race_id)
+    assert first.save("sc_lap", GOOD_FN, snap)["saved"] == "sc_lap"
+    assert "sc_lap" in {f["name"] for f in first.functions()}           # this run: yes
+    again = Library(shared, race_id=snap.race_id)                       # another run, same race
+    assert "sc_lap" not in {f["name"] for f in again.functions()}
+    other = Library(shared, race_id="2026_elsewhere")                   # a different race: fine
+    assert "sc_lap" in {f["name"] for f in other.functions()}
+    # A rerun of the same run id starts with an empty per-run library.
+    laps, meta = synthetic_race()
+    own = tmp_path / "synthetic_AAA_multi_agent_code_library"
+    own.mkdir()
+    (own / "sc_lap.py").write_text(GOOD_FN)
+    agent = MultiAgent(client=PitWallLLM(stop=18), model="fake", tools="code")
+    agent.start(run_id="synthetic_AAA_multi_agent_code", log_dir=tmp_path)
+    assert not own.exists() or not list(own.glob("*.py"))
+
+
+def test_off_plan_reasons_work_in_fixed_routing_too():
+    agent = MultiAgent(client=None, model="fake", routing="fixed")
+    me = NS(driver="LEC", compounds_used=("MEDIUM",))
+    snap = NS(track_status=TrackStatus.GREEN, ego=me, ego_driver="LEC", laps_remaining=5, laps_for=lambda d: ())
+    assert agent._emergency(snap, ["fixed routing: every lap"], {}) == "two-compound rule not met and no stop planned"
+
+
+def test_a_stop_both_agree_on_happens_without_a_plan_revision(tmp_path):
+    class Agreed(PitWallLLM):
+        """At lap 30 the Strategist adds a next-lap stop but keeps the plan (no belief change)."""
+        def _create(self, **kw):
+            user = kw["messages"][1]["content"]
+            lap = int(re.match(r"Lap (\d+)/", user).group(1))
+            if lap == 30 and "You are the Strategist" in kw["messages"][0]["content"]:
+                self.calls["Strategist"] += 1
+                return reply({"keep_plan": True, "belief_change": "", "stops": [{"lap": 31, "compound": "MEDIUM"}],
+                              "contingencies": "box under SC", "reason": "fresh tyres for the end"})
+            if lap == 30 and "Race Engineer" in kw["messages"][0]["content"]:
+                self.calls["Engineer"] += 1
+                return reply({"verdict": "accept", "action": "box", "compound": "MEDIUM", "reason": "agreed"})
+            return super()._create(**kw)
+
+    r, events, _ = run(tmp_path, Agreed(stop=18), routing="fixed")
+    assert r["stops"] == [18, 31]
+
+
+def test_malformed_plan_fields_are_tolerated():
+    from agents.multi import _stops, _texts
+    snap = NS(lap=10, total_laps=40)
+    assert _stops({"stops": 20}, snap) == []
+    assert _stops({"stops": {"lap": 20, "compound": "hard"}}, snap) == [{"lap": 20, "compound": "HARD"}]
+    assert _stops({"stops": [{"lap": "25", "compound": "SOFT"}, "junk", {"lap": 5, "compound": "HARD"},
+                             {"lap": 12, "compound": "WET"}]}, snap) == [{"lap": 25, "compound": "SOFT"}]
+    assert _texts("box under SC") == ["box under SC"] and _texts(None) == [] and _texts(["a", ""]) == ["a"]
+
+
+def test_an_unplanned_stop_forces_the_next_plan_in():
+    from tests.fixtures.fake_snapshot import fake_snapshot
+    from agents.multi import Plan
+    agent = MultiAgent(client=None, model="fake")
+    agent.plan = Plan([{"lap": 30, "compound": "HARD"}], [], 1, "old")
+    agent._log = lambda *a, **k: None
+    snap = fake_snapshot(14)
+    proposal = {"keep_plan": True, "belief_change": "", "stops": [{"lap": 35, "compound": "HARD"}], "reason": "r"}
+    agent._adopt(snap, proposal)                                        # committed: ignored
+    assert agent.plan.stops == [{"lap": 30, "compound": "HARD"}]
+    agent._adopt(snap, proposal, force=True)                            # after an unplanned stop: taken
+    assert agent.plan.stops == [{"lap": 35, "compound": "HARD"}]
