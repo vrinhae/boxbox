@@ -177,7 +177,7 @@ class MultiAgent:
             due = self.plan.due(snap.lap) if self.plan else None
             if due:
                 self._take_stop(snap.lap + 1, planned=True)
-                return Decision(box=True, compound=due["compound"], reason=f"Plan A: planned stop ({self.plan.reason})")
+                return Decision(box=True, compound=_seen_compound(due["compound"], snap), reason=f"Plan A: planned stop ({self.plan.reason})")
             return Decision(reason="Plan A: no stop due and nothing has changed")
 
         agents = self._route(triggers)
@@ -382,7 +382,7 @@ class MultiAgent:
         if "error" in verdict or not verdict:
             if due:   # engineer unusable: the committed plan still stands
                 self._take_stop(snap.lap + 1, planned=True)
-                return Decision(box=True, compound=due["compound"], reason="Plan A (no usable engineer reply)")
+                return Decision(box=True, compound=_seen_compound(due["compound"], snap), reason="Plan A (no usable engineer reply)")
         return Decision(reason=reason or "Race Engineer: stay out")
 
     def _take_stop(self, in_lap: int, *, planned: bool) -> None:
@@ -415,6 +415,16 @@ def _stops(proposal, snap: LapSnapshot) -> list[dict]:
         if snap.lap < lap < snap.total_laps and comp in {c.value for c in DRY}:
             out.append({"lap": lap, "compound": comp})
     return sorted(out, key=lambda s: s["lap"])
+
+
+def _seen_compound(comp: str, snap: LapSnapshot) -> str:
+    """A dry compound someone has run in this race so far: `comp` if so, else the nearest one
+    (SOFT < MEDIUM < HARD; ties go harder). The simulator can't model a tyre nobody ran."""
+    order = [c.value for c in DRY]
+    seen = {r.compound.value for r in snap.history if r.compound in DRY}
+    if comp in seen or not seen:
+        return comp
+    return min(seen, key=lambda c: (abs(order.index(c) - order.index(comp)), -order.index(c)))
 
 
 def _texts(raw) -> list[str]:
