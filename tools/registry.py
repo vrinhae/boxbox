@@ -13,6 +13,9 @@ from typing import Any, Callable
 
 from data.schema import LapSnapshot
 from tools.jsonl_log import DEFAULT_LOG_DIR, log_event
+from tools.analysis import pit_loss_seen, rival_summary, stint_pace
+from tools.library import Library
+from tools.sandbox import run_python
 from tools.query import get_race_control, query_laps
 
 TOOL_SPECS = [
@@ -44,7 +47,103 @@ TOOL_SPECS = [
     },
 ]
 
-_TOOLS: dict[str, Callable[..., Any]] = {"query_laps": query_laps, "get_race_control": get_race_control}
+TOOL_SPECS += [
+    {
+        "type": "function",
+        "function": {
+            "name": "stint_pace",
+            "description": (
+                "Tyre wear on a driver's current stint from clean laps so far: seconds lost per lap of tyre "
+                "age (fuel-corrected), its standard error and confidence, lap-time noise, and whether the "
+                "last 3 laps fall off the trend (a cliff)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"driver": {"type": "string", "description": "Three-letter code. Omit for us."}},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rival_summary",
+            "description": (
+                "Cars within a few places of us: gap to us (negative = ahead), tyres, tyre age, stops, recent "
+                "pace vs ours (negative = faster), and how far past this race's typical stint length they are."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"window": {"type": "integer", "minimum": 1, "maximum": 10,
+                                          "description": "Places either side (default 4)."}},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pit_loss_seen",
+            "description": "Median time green-flag pit stops have cost in this race so far.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+]
+
+CODE_TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": (
+                "Run Python on the race so far in a sandbox (no network, no files, 10 s). Preloaded: pd, np, "
+                "laps (every completed lap: driver, lap, lap_time, position, compound, tyre_age, stint, pit_in, "
+                "pit_out, track_status, is_accurate), drivers (current standings, gaps, tyres), race_control, weather (per-lap air/track temp °C, humidity, rainfall; may be empty), "
+                "ego, lap, total_laps, and every library function (see list_functions). Set `result = ...` to "
+                "return a value; printed output comes back too."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"code": {"type": "string", "description": "Python source to run."}},
+                "required": ["code"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_functions",
+            "description": "Functions in the shared library (preloaded in run_python): signature, what it does, who wrote it.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_function",
+            "description": (
+                "Add a function you wrote to the shared library so every agent can call it in run_python on later "
+                "laps. Must be exactly one function with a docstring, taking data as arguments (e.g. laps)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "code": {"type": "string"}},
+                "required": ["name", "code"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+TOOL_SPECS += CODE_TOOL_SPECS
+CODE_TOOLS = [t["function"]["name"] for t in CODE_TOOL_SPECS]
+LIBRARY_TOOLS = {"run_python", "list_functions", "save_function"}
+
+_TOOLS: dict[str, Callable[..., Any]] = {
+    "query_laps": query_laps, "get_race_control": get_race_control,
+    "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
+}
+ANALYSIS_TOOLS = sorted(_TOOLS)       # everything except run_python and the library
 
 
 def run_tool(
@@ -55,16 +154,27 @@ def run_tool(
     agent: str,
     run_id: str | None = None,
     log_dir: Path | str = DEFAULT_LOG_DIR,
+    library: Library | None = None,
+    allowed: set[str] | None = None,
 ) -> Any:
-    """Run one tool call and log it. Errors come back as {"error": ...} so the LLM can retry."""
+    """Run one tool call and log it. Errors come back as {"error": ...} so the LLM can retry;
+    no tool error ends a run. library: the run's shared function library (code tools only).
+    allowed: the tools this agent was given; anything else is refused (and logged)."""
+    lib = library or Library()
     fn = _TOOLS.get(name)
-    if fn is None:
-        result: Any = {"error": f"unknown tool {name!r}; available: {sorted(_TOOLS)}"}
+    if name in LIBRARY_TOOLS:
+        fn = {"run_python": lambda snap, code: run_python(snap, code, library=lib.functions()),
+              "list_functions": lambda snap: lib.listing(),
+              "save_function": lambda snap, name, code: lib.save(name, code, snap)}[name]
+    if allowed is not None and name not in allowed:
+        result: Any = {"error": f"{name!r} isn't one of your tools; yours: {sorted(allowed)}"}
+    elif fn is None:
+        result = {"error": f"unknown tool {name!r}; available: {sorted(set(_TOOLS) | LIBRARY_TOOLS)}"}
     else:
         try:
             result = fn(snap, **args)
-        except (TypeError, ValueError) as e:  # bad arguments from the LLM
-            result = {"error": str(e)}
+        except Exception as e:  # noqa: BLE001  bad arguments, unknown driver, no sandbox...: tell the LLM
+            result = {"error": f"{type(e).__name__}: {e}"}
 
     log_event(snap.race_id, snap.lap, "tool_call", run_id=run_id, log_dir=log_dir,
               agent=agent, tool=name, args=args, result=result)

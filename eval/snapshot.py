@@ -20,7 +20,8 @@ import math
 import numpy as np
 import pandas as pd
 
-from data.schema import Compound, DriverState, LapRecord, LapSnapshot, RaceControlMessage, TrackStatus
+from data.schema import (Compound, DriverState, LapRecord, LapSnapshot, RaceControlMessage, TrackStatus,
+                         WeatherReading)
 
 RETIRED_AFTER_LAPS = 2.0   # a car not seen for this many median laps has retired
 
@@ -43,7 +44,7 @@ def _num(x) -> float | None:
     return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
 
 
-def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, lap: int, ego: str) -> LapSnapshot:
+def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, lap: int, ego: str, weather: pd.DataFrame | None = None) -> LapSnapshot:
     """field: everyone's laps (RaceSim.field_laps()); lap: the ego's last completed lap."""
     mine = field[(field["driver"] == ego) & (field["lap"] == lap)]
     if mine.empty:
@@ -76,15 +77,30 @@ def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, 
         t = end_at.get((b.driver, a.lap))
         return None if t is None or b.retired or a.retired else round(float(a.lap_end - t), 3)
 
+    # A car still out on track (often in the pit lane) shows its gap from its last line crossing,
+    # which can put it "ahead" of cars it's now behind. Real timing shows no gap until it crosses
+    # again, so drop any gap that contradicts the running order.
+    to_leader, floor = [], 0.0
+    for i, r in last.iterrows():
+        g = gap(r, leader) if i else 0.0
+        if g is not None and g < floor:
+            g = None
+        floor = g if g is not None else floor
+        to_leader.append(g)
+
+    def between(a, b):
+        g = gap(a, b)
+        return g if g is not None and g > 0 else None
+
     drivers = []
     for i, r in last.iterrows():
         laps_d = seen[seen["driver"] == r.driver]
         changes = laps_d["stint"].diff().fillna(0) > 0
         drivers.append(DriverState(
             driver=r.driver, team=teams.get(r.driver, ""), position=None if r.retired else i + 1,
-            gap_to_leader=gap(r, leader) if i else 0.0,
-            gap_ahead=gap(r, last.iloc[i - 1]) if i else None,
-            gap_behind=gap(last.iloc[i + 1], r) if i + 1 < len(last) else None,
+            gap_to_leader=to_leader[i],
+            gap_ahead=between(r, last.iloc[i - 1]) if i else None,
+            gap_behind=between(last.iloc[i + 1], r) if i + 1 < len(last) else None,
             last_lap_time=_num(r.lap_time), compound=_compound(r.compound), tyre_age=int(r.tyre_age),
             stint=int(r.stint), pit_stops=int(changes.sum()),
             compounds_used=tuple(dict.fromkeys(_compound(c) for c in laps_d["compound"])),
@@ -103,8 +119,26 @@ def build_snapshot(field: pd.DataFrame, race_control: pd.DataFrame, meta: dict, 
         for m in rc.itertuples()
     )
 
+    # Weather up to T, averaged per ego lap (readings before the start count as lap 1).
+    readings = ()
+    if weather is not None and len(weather):
+        w = weather[weather["time"] <= now].copy()
+        w["lap"] = np.clip(np.searchsorted(ego_ends, w["time"].to_numpy(), side="left") + 1, 1, lap)
+        readings = tuple(
+            WeatherReading(lap=int(k), air_temp=_mean(g, "air_temp"), track_temp=_mean(g, "track_temp"),
+                           humidity=_mean(g, "humidity"),
+                           rainfall=bool("rainfall" in g and g["rainfall"].fillna(False).astype(bool).any()))
+            for k, g in w.groupby("lap")
+        )
+
     return LapSnapshot(
         race_id=meta["race_id"], lap=lap, total_laps=int(meta["total_laps"]),
         track_status=_status(mine["track_status"].iloc[0]), ego_driver=ego,
-        drivers=tuple(drivers), history=history, race_control=messages,
+        drivers=tuple(drivers), history=history, race_control=messages, weather=readings,
     )
+
+
+def _mean(g: pd.DataFrame, col: str) -> float | None:
+    if col not in g or g[col].isna().all():
+        return None
+    return round(float(g[col].mean()), 1)

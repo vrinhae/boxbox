@@ -4,7 +4,7 @@ Multi-agent LLM system that makes lap-by-lap F1 pit-stop decisions on replayed h
 
 ## Core rules
 - Agents may only see data up to the current lap. Never give agents raw race data (OpenF1/FastF1 responses, `data/races/` files, or the cache); serve pre-sliced per-lap snapshots.
-- Python 3.11+, developed in WSL.
+- Python 3.11+, developed in WSL. `run_python` (tools/sandbox.py) needs bubblewrap: `sudo apt install bubblewrap`; without it the sandbox tests fail and code-mode agents can't run code.
 
 ## Agents
 - Telemetry Analyst: fits tire degradation, estimates pace loss + confidence, flags cliffs.

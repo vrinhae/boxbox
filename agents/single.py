@@ -11,6 +11,7 @@ from pathlib import Path
 from agents.ask import ask
 from agents.briefing import DECISION_FORMAT, briefing, parse_decision
 from tools.jsonl_log import log_event
+from tools.registry import ANALYSIS_TOOLS
 from data.schema import LapSnapshot
 from eval.decision import Decision
 
@@ -22,6 +23,7 @@ ROLE = (
     "Box only for a concrete reason: lap times clearly rising with tyre age, a cheap stop under "
     "safety car or VSC, an undercut on a close car ahead, or the rule that a dry race must use at "
     "least two different compounds (one stop to a different compound satisfies it). "
+    "If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. "
     "Use the tools if the briefing isn't enough. " + DECISION_FORMAT
 )
 MEMORY = 4   # own recent calls shown each lap
@@ -51,7 +53,7 @@ class SingleAgent:
         try:
             reply = ask(prompt, snap, client=self.client, model=self.model,
                         agent="Single Agent", run_id=self.run_id, log_dir=self.log_dir,
-                        max_rounds=self.max_rounds, system=ROLE)
+                        max_rounds=self.max_rounds, system=ROLE, tools=ANALYSIS_TOOLS)   # not run_python
         except Exception as e:          # noqa: BLE001  one failed call mustn't end the race
             why = f"{type(e).__name__}: {str(e)[:200]}"
             log_event(snap.race_id, snap.lap, "error", run_id=self.run_id, log_dir=self.log_dir,

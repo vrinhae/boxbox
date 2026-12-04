@@ -78,6 +78,31 @@ def test_snapshot_order_and_gaps():
             assert b.gap_ahead >= 0 and a.gap_behind == b.gap_ahead
 
 
+
+def test_car_still_in_the_pit_lane_has_no_gap_rather_than_a_stale_one():
+    # A car that was ahead hasn't finished this lap yet (e.g. a long pit stop): it now runs
+    # behind us, and its last crossing must not show up as a negative gap or a tiny gap to the leader.
+    laps, rc, meta = race()
+    sim = RaceSim(fit_race_model(laps, meta), laps, "AAA", reactive_rivals=False)
+    for _ in range(4):
+        sim.step()
+    field = sim.field_laps()
+    snap = build_snapshot(field, rc, meta, 5, "AAA")
+    ahead = next(d.driver for d in snap.drivers if d.driver != "AAA")
+    assert [d.driver for d in snap.drivers].index(ahead) < [d.driver for d in snap.drivers].index("AAA")
+    late = field[~((field.driver == ahead) & (field.lap == 5))]
+    snap = build_snapshot(late, rc, meta, 5, "AAA")
+    order = [d.driver for d in snap.drivers]
+    assert order.index(ahead) > order.index("AAA")                 # behind us on track now
+    me, them = snap.drivers[order.index("AAA")], snap.drivers[order.index(ahead)]
+    assert them.gap_to_leader is None and them.gap_ahead is None
+    if order.index(ahead) == order.index("AAA") + 1:
+        assert me.gap_behind is None
+    for d in snap.drivers:
+        assert d.gap_ahead is None or d.gap_ahead > 0
+        assert d.gap_behind is None or d.gap_behind > 0
+
+
 # ---- replay loop ---------------------------------------------------------------------
 
 def test_real_strategy_through_the_loop_matches_the_simulator(tmp_path):

@@ -20,5 +20,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       # Package + pytest only; the full dev extra pulls in jupyter, which tests don't need.
+      # run_python's sandbox (tools/sandbox.py) needs bubblewrap and unprivileged user namespaces,
+      # which Ubuntu 24.04 restricts by default.
+      - run: |
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: pip install -e . pytest
       - run: pytest -v

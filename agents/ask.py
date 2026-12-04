@@ -60,9 +60,14 @@ def ask(
     log_dir: Path | str = DEFAULT_LOG_DIR,
     max_rounds: int = 5,
     system: str | None = None,
+    tools: list[str] | None = None,
+    log_fields: dict | None = None,
+    library=None,
 ) -> str:
     """Answer `question` about `snap`. system replaces the default instructions (agents
-    pass their role), used as given."""
+    pass their role), used as given. tools limits which tools the LLM sees (default: all;
+    [] for none). log_fields are added to every agent_msg this call logs (e.g. send-back round)."""
+    specs = TOOL_SPECS if tools is None else [t for t in TOOL_SPECS if t["function"]["name"] in tools]
     if client is None or model is None:
         from agents.llm import default_model, get_client
         client = client or get_client()
@@ -79,7 +84,11 @@ def ask(
         # On the last round the tools stay listed (the history contains tool calls),
         # but tool_choice="none" makes the LLM answer with what it already has.
         extra = {"tool_choice": "none"} if final else {}
-        reply = _create(client, model=model, messages=messages, tools=TOOL_SPECS, **extra)
+        if specs:
+            extra["tools"] = specs
+        else:
+            extra.pop("tool_choice", None)
+        reply = _create(client, model=model, messages=messages, **extra)
         msg = reply.choices[0].message
         calls = msg.tool_calls or []
         usage = getattr(reply, "usage", None)  # some OpenRouter providers omit it
@@ -87,7 +96,7 @@ def ask(
                   agent=agent, round=round_, model=model, content=msg.content,
                   tool_calls=[c.function.name for c in calls],
                   tokens_in=getattr(usage, "prompt_tokens", None),
-                  tokens_out=getattr(usage, "completion_tokens", None))
+                  tokens_out=getattr(usage, "completion_tokens", None), **(log_fields or {}))
 
         if not calls:
             return msg.content or ""
@@ -110,7 +119,8 @@ def ask(
             except json.JSONDecodeError:
                 result = {"error": f"arguments were not valid JSON: {c.function.arguments!r}"}
             else:
-                result = run_tool(c.function.name, args, snap, agent=agent, run_id=run_id, log_dir=log_dir)
+                result = run_tool(c.function.name, args, snap, agent=agent, run_id=run_id, log_dir=log_dir,
+                                  library=library, allowed={t["function"]["name"] for t in specs})
             messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(result)})
 
     return f"(no answer after {max_rounds} rounds of tool calls)"

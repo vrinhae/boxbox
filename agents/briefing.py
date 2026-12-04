@@ -42,10 +42,26 @@ def briefing(snap: LapSnapshot) -> str:
         mark = "  <- us" if d.driver == me.driver else ""
         lines.append(f"  P{d.position} {d.driver} {d.compound.value} {d.tyre_age}L {d.pit_stops} stops "
                      f"{_gap(d.gap_to_leader)}{mark}")
+    if snap.weather:
+        lines.append(weather_line(snap))
     msgs = [m for m in snap.race_control if m.lap >= snap.lap - 2]
     if msgs:
         lines.append("Recent race control: " + " | ".join(f"L{m.lap} {m.message}" for m in msgs[-4:]))
     return "\n".join(lines)
+
+
+def weather_line(snap: LapSnapshot, window: int = 10) -> str:
+    """Track and air temperature now, the trend over the last `window` laps, and rain."""
+    now = snap.weather[-1]
+    then = next((w for w in snap.weather if w.lap >= now.lap - window and w.track_temp is not None), None)
+    track = "track ?" if now.track_temp is None else f"track {now.track_temp:.0f} °C"
+    if then is not None and now.track_temp is not None and then.lap < now.lap:
+        d = now.track_temp - then.track_temp
+        track += (f" ({'up' if d > 0 else 'down'} {abs(d):.1f} °C since lap {then.lap})" if abs(d) >= 1
+                  else f" (steady since lap {then.lap})")
+    air = "" if now.air_temp is None else f", air {now.air_temp:.0f} °C"
+    rain = "raining" if now.rainfall else "dry"
+    return f"Weather: {track}{air}, {rain}."
 
 
 DECISION_FORMAT = (

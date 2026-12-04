@@ -448,6 +448,16 @@ def test_a_rarely_run_dry_compound_borrows_the_nearest_fitted_one():
     assert any("SOFT uses MEDIUM" in n for n in m.notes)
 
 
+def test_driver_with_no_fitted_pace_gets_a_clear_error():
+    """A lap-1 retirement has no clean laps, so no pace: say so instead of a bare KeyError."""
+    laps, meta = synthetic_race(noise=0)
+    m = fit_race_model(laps, meta)
+    ego = sorted(m.base)[0]
+    m = replace(m, base={d: v for d, v in m.base.items() if d != ego})
+    with pytest.raises(ValueError, match="no fitted pace"):
+        RaceSim(m, laps, ego)
+
+
 def test_stop_called_under_a_red_flag_is_a_free_tyre_change():
     """The field is in the pit lane for the stoppage: boxing then changes tyres before the restart
     at no cost, instead of paying for a stop on the laps after it (Zandvoort 2026, lap 2)."""
