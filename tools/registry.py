@@ -17,6 +17,7 @@ from tools.analysis import pit_loss_seen, rival_summary, stint_pace
 from tools.library import Library
 from tools.sandbox import run_python
 from tools.query import get_race_control, query_laps
+from tools.strategy import simulate
 
 TOOL_SPECS = [
     {
@@ -90,6 +91,44 @@ TOOL_SPECS += [
     },
 ]
 
+TOOL_SPECS += [
+    {
+        "type": "function",
+        "function": {
+            "name": "simulate",
+            "description": (
+                "Predict our race from now to the flag for a plan of remaining stops, using a lap-time model "
+                "fitted on this race's laps so far (pace per driver, compound offset, tyre wear, fuel, pit loss). "
+                "Returns our predicted time to the flag, whether the two-compound rule is met, our predicted "
+                "position, and the predicted gap at the flag to nearby cars (negative = they finish ahead) "
+                "under stated assumptions about their stops. Compare plans by calling it once per plan. "
+                "Ignores traffic, rivals reacting to us and future safety cars."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "stops": {
+                        "type": "array",
+                        "description": "Our remaining stops; empty for no more stops.",
+                        "items": {"type": "object", "properties": {
+                            "lap": {"type": "integer", "description": "In-lap: we box at the end of it."},
+                            "compound": {"type": "string", "enum": ["SOFT", "MEDIUM", "HARD"]}},
+                            "required": ["lap", "compound"]},
+                    },
+                    "rival_assumptions": {
+                        "type": "object",
+                        "description": ('Optional: a rival\'s remaining in-laps, e.g. {"VER": [25]}. Rivals not '
+                                        "given are assumed to stop once if they still need a second compound."),
+                        "additionalProperties": {"type": "array", "items": {"type": "integer"}},
+                    },
+                },
+                "required": ["stops"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
 CODE_TOOL_SPECS = [
     {
         "type": "function",
@@ -142,6 +181,7 @@ LIBRARY_TOOLS = {"run_python", "list_functions", "save_function"}
 _TOOLS: dict[str, Callable[..., Any]] = {
     "query_laps": query_laps, "get_race_control": get_race_control,
     "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
+    "simulate": simulate,
 }
 ANALYSIS_TOOLS = sorted(_TOOLS)       # everything except run_python and the library
 

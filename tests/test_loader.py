@@ -14,7 +14,7 @@ from data.loader import RACES_DIR, load_race, read_race
 from data.schema import TrackStatus
 from data.sources import fastf1 as ff1_source
 from data.sources.common import SPEED_SECTOR_COLUMNS, WEATHER_COLUMNS
-from data.sources.openf1 import build_race, find_session, status_periods
+from data.sources.openf1 import build_race, find_session, repair_lap1_stints, status_periods
 
 START = pd.Timestamp("2026-06-28T13:00:00Z")
 SESSION = {"year": 2026, "location": "São Paulo", "country_name": "Brazil", "circuit_short_name": "Interlagos",
@@ -157,6 +157,28 @@ def test_status_periods_sector_yellow_and_sc():
     assert (START + pd.Timedelta(seconds=20), START + pd.Timedelta(seconds=90), TrackStatus.SC) in got
 
 
+def stint(number, n, compound, start, end):
+    return {"driver_number": number, "stint_number": n, "compound": compound, "lap_start": start,
+            "lap_end": end, "tyre_age_at_start": 0}
+
+
+def test_phantom_lap1_stint_moves_to_the_real_stop():
+    """Marina Bay HAD: stints say MEDIUM lap 1, SOFT 2-62; the pit endpoint has the stop on lap 33."""
+    stints = [stint(6, 1, "MEDIUM", 1, 1), stint(6, 2, "SOFT", 2, 62),
+              stint(11, 1, "MEDIUM", 1, 1), stint(11, 2, "MEDIUM", 2, 46), stint(11, 3, "SOFT", 47, 48),
+              stint(2, 1, "SOFT", 1, 1), stint(2, 2, "HARD", 2, 30),        # really stopped on lap 1
+              stint(9, 1, "SOFT", 1, 1), stint(9, 2, "HARD", 2, 30)]        # no stop recorded at all
+    pits = [{"driver_number": 6, "lap_number": 33}, {"driver_number": 11, "lap_number": 21},
+            {"driver_number": 11, "lap_number": 46}, {"driver_number": 2, "lap_number": 1}]
+    out, repaired = repair_lap1_stints(stints, pits)
+    span = {(s["driver_number"], s["stint_number"]): (s["lap_start"], s["lap_end"]) for s in out}
+    assert span[(6, 1)] == (1, 33) and span[(6, 2)] == (34, 62)
+    assert span[(11, 1)] == (1, 21) and span[(11, 2)] == (22, 46) and span[(11, 3)] == (47, 48)
+    assert span[(2, 1)] == (1, 1) and span[(9, 1)] == (1, 1)              # left alone
+    assert repaired == [(6, 33), (11, 21)]
+    assert stints[0]["lap_end"] == 1                                         # input not modified
+
+
 def rc_rows(*rows):
     return pd.DataFrame([{"date": START + pd.Timedelta(seconds=sec), "category": cat, "flag": flag, "scope": scope,
                           "sector": None, "message": msg} for sec, cat, flag, scope, msg in rows])
@@ -235,6 +257,11 @@ def test_committed_races_are_consistent(race_id):
     weather = pd.read_parquet(RACES_DIR / race_id / "weather.parquet")
     assert list(weather.columns) == WEATHER_COLUMNS and len(weather) > 60
     assert weather["time"].is_monotonic_increasing and weather["track_temp"].between(5, 70).all()
+    # No tyre change at the end of lap 1 unless the car really pitted then (OpenF1's phantom lap-1 stint).
+    lap1 = laps[laps["lap"] == 1].set_index("driver")
+    lap2 = laps[laps["lap"] == 2].set_index("driver")
+    changed = [d for d in lap2.index if d in lap1.index and lap2.loc[d, "stint"] != lap1.loc[d, "stint"]]
+    assert all(lap1.loc[d, "pit_in"] or lap2.loc[d, "pit_out"] for d in changed), changed
 
 
 # ---------- FastF1: the same race as a stand-in FastF1 session ----------
