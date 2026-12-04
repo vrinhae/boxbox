@@ -43,6 +43,13 @@ sim.step(pit=False)                                        # one lap; pit=True, 
 sim.field_laps()                                           # everyone's laps so far, ego simulated: get_state slices this
 simulate_laps(model, laps, driver, [Stint("MEDIUM", 18), Stint("HARD", 71)]).race_time  # whole strategy
 
+# eval/replay.py (Valarie): the loop every system runs in; eval/run.py (#28) calls it
+class System(Protocol):                                   # eval/decision.py
+    name: str
+    def decide(self, snap: LapSnapshot) -> Decision: ... # Decision(box, compound, reason): box = next lap is the in-lap
+replay(race_id, driver, system, *, seed=0) -> dict        # position, race_time, stops, rival_covers; logs decision + lap_state per lap
+# eval/snapshot.py: build_snapshot(field_laps, race_control, meta, lap, ego), interim until get_state (#3)
+
 # tools/jsonl_log.py (Valarie)
 def log_event(race_id: str, lap: int, event: str, *, run_id: str | None = None, **fields) -> None: ...  # writes logs/<run_id>.jsonl; event types: see Replay viewer
 def read_events(path) -> list[dict]: ...
@@ -113,4 +120,7 @@ The viewer only shows races that have been run (it reads `logs/`), so it needs d
 - 2026-12-03: Neutralised laps (fixes from the #26 review). No passing under SC/VSC/red: the ego follows the car ahead, keeping its gap under a VSC and halving it each lap under an SC or red flag, never closer than 0.5 s and never quicker than a racing lap. Measured on the 9 races: on SC laps gaps shrink to a median 0.52 of the lap before (137 car pairs), on VSC laps they hold (1.03, 269 pairs). The ego meets the flags the car just ahead of it saw (statuses change partway round the field), and any lap the whole field ran 10%+ slower than usual counts as neutralised whatever its label (restarts after a red flag). A car 50%+ slower than the field under the SC (damage, stopped) isn't in the queue. Also: back-to-back stops pay both pit losses; a real stop at the end of lap 1 carries over; traffic includes cars on in- and out-laps, judged by their pace on track and only up to an in-lap car's pit entry; `field_laps()` has the same columns as `laps.parquet`. Validation, median error per race, before → after: Spielberg 1.7 → 4.2 s, Budapest 5.0 → 4.1, Spa 5.6 → 5.8, Marina Bay 7.4 → 3.2, Madrid 11.3 → 7.7, Baku 34.2 → 6.0, Silverstone 31.1 → 1.6, Monza 60.6 → 10.7, Zandvoort 117 → 9.3.
 - 2026-12-02: Reactive rivals: when the ego pits, a car up to 3 s ahead covers by pulling its next real stop forward to the next lap with 10% chance (real races: 2 of 20). Chances are fixed per seed, rival and lap, so every system faces the same rivals and luck. Off when validating real strategies, since real laps already contain the real reactions.
 - 2026-12-02: Retired drivers (DNF) aren't evaluated (no real result to score against); evaluation uses classified finishers from `results.parquet`. See Q5 for the viewer.
+- 2026-12-02: Snapshots are sliced by time: at the end of the ego's lap N, a rival's lap counts only if it ended by then, and race control likewise, renumbered to the ego's lap it happened on. Everything is also capped at lap N because LapSnapshot rejects later lap numbers, so a leader already on lap N+1 shows at lap N (conservative, never a leak). `eval/snapshot.py` does this until `get_state` (#3) lands.
+- 2026-12-02: Systems are compared with the real strategy replayed through the same simulator (`baselines/real_strategy.py`, `--system real`), not only with the real result, since both then carry the same simulator error.
+- 2026-12-03: The reference refits the real tyres, used sets included (`Decision.start_age`); fitting new ones made it up to 8 s too fast (Budapest VER). A lapped ego is classified laps down: its race ends at its first crossing after the winner takes the flag (results carry `laps` and `laps_down`). The rule-based fallback picks only compounds run so far, never its only compound when two are still needed, in a fixed order.
 - TODO: evaluation model and its training cutoff (decides which 2026 races are eligible).

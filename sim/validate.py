@@ -7,7 +7,7 @@ real strategy is simulated from lap 2 to their last lap, penalties included, and
 compared with their real time over the same laps. Then the simulated classification
 (most laps first, then time) is compared with the official one in results.parquet.
 
-Rival reactions are off by default here: with the real strategy, the real rivals'
+No lap-to-lap noise here: this measures the model itself. Rival reactions are off by default here: with the real strategy, the real rivals'
 laps already contain how they really reacted to it.
 
 Reads results.parquet, which agents must never see; this is evaluation code.
@@ -43,7 +43,8 @@ def validate(race_id: str, *, traffic: bool = True, reactive_rivals: bool = Fals
         _, real_pending = assign(penalties, d, stop_laps(strategy))
         real = mine.loc[last, "lap_end"] - mine.loc[1, "lap_end"] + real_pending
         sim = simulate_laps(model, laps, d, strategy, to_lap=last, penalties=penalties,
-                           traffic=traffic, reactive_rivals=reactive_rivals).race_time
+                           traffic=traffic, reactive_rivals=reactive_rivals,
+                           lap_noise=0.0).race_time
         lap1 = mine.loc[1, "lap_end"]   # lap 1 is real in every run; the start decides it
         rows.append((d, last, real, sim, real_pending, lap1))
     df = pd.DataFrame(rows, columns=["driver", "laps", "real", "sim", "flag_pen", "lap1_end"])

@@ -69,6 +69,9 @@ def test_fake_race_is_realistic():
 
     ver = [r["lap_time"] for r in query_laps(snap, driver="VER")]
     ham_laps = query_laps(snap, driver="HAM")
-    assert 20 < ham_laps[11]["lap_time"] - ver[11] < 25        # in-lap costs the pit loss
+    in_extra = ham_laps[11]["lap_time"] - ver[11]
+    out_extra = ham_laps[12]["lap_time"] - ver[12]
+    assert 20 < in_extra + out_extra < 25                       # the stop costs the pit loss...
+    assert out_extra > 3 * in_extra                             # ...mostly on the out-lap, like real data
     assert ver[16] > ver[3]                                     # softs wear: lap 17 slower than lap 4
     assert ham_laps[17]["lap_time"] < ver[17]                   # fresh hards beat 18-lap-old softs

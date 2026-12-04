@@ -1,0 +1,142 @@
+"""The replay loop: a system makes the ego's pit calls lap by lap inside the simulated race.
+
+    python -m eval.replay 2026_budapest LEC rule_based
+
+Each lap N (from 1 to the second-last):
+    snapshot at the end of lap N  ->  system.decide(snapshot)  ->  RaceSim.step(...)
+"box" at the end of lap N makes lap N+1 the in-lap, so the new tyres start on lap N+2.
+
+A system is anything with a `name` and `decide(snapshot) -> Decision`. It only ever
+gets the LapSnapshot (CLAUDE.md core rule); the simulator and its model are the world
+and stay in here. Every lap logs a `decision` and a `lap_state` event to
+logs/<race>_<driver>_<system>[_s<seed>].jsonl for the viewer (docs/PLAN.md).
+
+Shared with Aidan's eval harness (#28): eval/run.py should call replay().
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+from pathlib import Path
+
+import pandas as pd
+
+from data.loader import read_race
+from data.schema import LapSnapshot
+from eval.decision import Decision, System
+from eval.snapshot import build_snapshot
+from sim.model import fit_race_model
+from sim.penalties import assign, time_penalties
+from sim.simulate import RaceSim, real_strategy, stop_laps
+from tools.jsonl_log import log_event
+
+
+def run_id_for(race_id: str, driver: str, system: str, seed: int = 0) -> str:
+    return f"{race_id}_{driver}_{system}" + (f"_s{seed}" if seed else "")
+
+
+def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic: bool = True,
+           reactive_rivals: bool = True, log_dir: Path | str = "logs", run_id: str | None = None,
+           data: tuple[pd.DataFrame, pd.DataFrame, dict] | None = None) -> dict:
+    """Run one race for one driver and system; returns the result (also logged)."""
+    laps, rc, meta = data if data is not None else read_race(race_id)
+    model = fit_race_model(laps, meta, rc)
+    penalties = time_penalties(rc)
+    sim = RaceSim(model, laps, driver, penalties=penalties, traffic=traffic,
+                  reactive_rivals=reactive_rivals, seed=seed)
+    run_id = run_id or run_id_for(race_id, driver, system.name, seed)
+    log = dict(run_id=run_id, log_dir=log_dir)
+    (Path(log_dir) / f"{run_id}.jsonl").unlink(missing_ok=True)   # a rerun replaces the old log
+
+    covers_logged = 0
+    snap = build_snapshot(sim.field_laps(), rc, meta, 1, driver)
+    _log_state(snap, race_id, [], **log)
+    while sim.lap < sim.total:
+        if sim.stopping:      # just did the in-lap: the out-lap follows, nothing to decide
+            sim.step()
+            snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver)
+            _log_state(snap, race_id, sim.covers[covers_logged:], **log)
+            covers_logged = len(sim.covers)
+            continue
+        decision = system.decide(snap)
+        if not isinstance(decision, Decision):
+            raise TypeError(f"{system.name}.decide must return a Decision, got {type(decision).__name__}")
+        if decision.box and decision.compound not in model.wear:
+            raise ValueError(f"{system.name} asked for {decision.compound}; this race has {sorted(model.wear)}")
+        box, reason = decision.box, decision.reason
+        if box and sim.lap + 1 >= sim.total:      # the in-lap would be the last lap: no stop
+            box, reason = False, f"asked to box, but the next lap is the last one: staying out ({reason})"
+        log_event(race_id, sim.lap, "decision", system=system.name, action="box" if box else "stay",
+                  compound=decision.compound if box else None, start_age=decision.start_age if box else None,
+                  reason=reason, **log)
+        sim.step(pit=box, compound=decision.compound, start_age=max(0, int(decision.start_age)))
+        snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver)
+        _log_state(snap, race_id, sim.covers[covers_logged:], **log)
+        covers_logged = len(sim.covers)
+
+    result = _classify(sim, laps, penalties, driver)
+    result.update(run_id=run_id, race_id=race_id, driver=driver, system=system.name, seed=seed,
+                  stops=[int(r["lap"]) for r in sim.rows if r["pit_in"] and r["lap"] > 1],
+                  rival_covers=sim.covers)
+    log_event(race_id, sim.lap, "lap_state", final=True, result=result, **log)
+    return result
+
+
+def _log_state(snap: LapSnapshot, race_id: str, covers: list[dict], **log) -> None:
+    log_event(race_id, snap.lap, "lap_state", track_status=snap.track_status,
+              order=[dict(driver=d.driver, position=d.position, gap_to_leader=d.gap_to_leader,
+                          compound=d.compound, tyre_age=d.tyre_age, pit_stops=d.pit_stops, retired=d.retired)
+                     for d in snap.drivers],
+              rival_covers=covers, **log)
+
+
+def _classify(sim: RaceSim, laps: pd.DataFrame, penalties, driver: str) -> dict:
+    """Ego's finishing position among everyone, by laps then time incl. penalties paid at the flag.
+
+    The race ends for each car at its first crossing after the winner takes the flag, so a
+    lapped ego is classified a lap (or more) down instead of running every lap. Rivals'
+    real laps already end that way."""
+    field = sim.field_laps()
+    total = int(field["lap"].max())
+    flag = float(field.loc[field["lap"] == total, "lap_end"].min())     # the winner crosses the line
+    mine = field[field["driver"] == driver].sort_values("lap")
+    done = mine[mine["lap_end"] >= flag - 1e-9]
+    ego_last = done.iloc[0] if len(done) else mine.iloc[-1]
+    last = field[field["driver"] != driver].groupby("driver").tail(1).set_index("driver")
+    finish = {driver: (-int(ego_last["lap"]), float(ego_last["lap_end"]) + sim.pending_penalty)}
+    for d, r in last.iterrows():
+        pen = assign(penalties, d, stop_laps(real_strategy(laps, d)))[1]
+        finish[d] = (-int(r["lap"]), float(r["lap_end"]) + pen)
+    order = sorted(finish, key=finish.get)
+    return dict(position=order.index(driver) + 1, race_time=round(finish[driver][1], 3),
+                laps=int(ego_last["lap"]), laps_down=total - int(ego_last["lap"]),
+                penalty_at_flag=sim.pending_penalty)
+
+
+SYSTEMS = {"rule_based": "baselines.rule_based:RuleBased", "real": "baselines.real_strategy:RealStrategy"}
+
+
+def load_system(name: str, **kw) -> System:
+    module, cls = SYSTEMS[name].split(":")
+    return getattr(importlib.import_module(module), cls)(**kw)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("race_id")
+    p.add_argument("driver")
+    p.add_argument("system", choices=sorted(SYSTEMS))
+    p.add_argument("--seed", type=int, default=0)
+    a = p.parse_args()
+    kw = {}
+    if a.system == "real":
+        laps, rc, meta = read_race(a.race_id)
+        kw = dict(laps=laps, driver=a.driver)
+    r = replay(a.race_id, a.driver, load_system(a.system, **kw), seed=a.seed)
+    print(f"{r['run_id']}: P{r['position']}, {r['race_time']:.1f} s, stops on laps {r['stops']}, "
+          f"rival covers {len(r['rival_covers'])}")
+
+
+if __name__ == "__main__":
+    main()

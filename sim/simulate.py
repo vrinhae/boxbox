@@ -61,6 +61,8 @@ SLOW_FIELD = 1.10
 CRAWLING = 1.50
 SEVERITY = {"RED": 4, "SC": 3, "VSC": 2, "YELLOW": 1, "GREEN": 0}
 
+LAP_NOISE = 0.3        # s: sd of the ego's lap-to-lap variation on green laps (real laps jump around too)
+
 COVER_GAP = 3.0        # s: rivals this close ahead consider covering an ego stop
 COVER_WINDOW = 8       # laps: only if their own next stop is at most this far off
 COVER_PROB = 0.10      # real races: car ahead pitted the next lap 2 times out of 20
@@ -98,6 +100,12 @@ def field_status(laps: pd.DataFrame) -> dict[int, str]:
     return laps.groupby("lap")["track_status"].agg(pick).to_dict()
 
 
+def _normal(seed: int, *key) -> float:
+    """Deterministic standard-normal draw for a situation (Box-Muller on two _chance values)."""
+    u1, u2 = max(_chance(seed, "n1", *key), 1e-12), _chance(seed, "n2", *key)
+    return float(np.sqrt(-2 * np.log(u1)) * np.cos(2 * np.pi * u2))
+
+
 def _chance(seed: int, *key) -> float:
     """Deterministic number in [0, 1) for a situation: same seed, rival and lap give the
     same outcome, so every system under test faces the same rival behaviour and luck."""
@@ -110,8 +118,8 @@ class RaceSim:
 
     def __init__(self, model: RaceModel, laps: pd.DataFrame, driver: str, *,
                  penalties: list[Penalty] = (), traffic: bool = True,
-                 reactive_rivals: bool = True, seed: int = 0):
-        self.model, self.driver, self.seed = model, driver, seed
+                 reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE):
+        self.model, self.driver, self.seed, self.lap_noise = model, driver, seed, lap_noise
         self.traffic, self.reactive = traffic, reactive_rivals
         self.penalties = [p for p in penalties if p.driver == driver]
         self.status = field_status(laps)
@@ -169,6 +177,8 @@ class RaceSim:
             raise ValueError("race is over")
         if pit and compound is None:
             raise ValueError("pit=True needs a compound")
+        if pit and self._next_tyres is not None:
+            raise ValueError("already stopping: the next lap is the out-lap")
         lap, m = self.lap + 1, self.model
         pit = pit and lap < self.total            # no stop on the last lap
         out = self._next_tyres is not None
@@ -193,6 +203,7 @@ class RaceSim:
             t = max(t, m.lap_time(self.driver, self.compound, self.age, lap))
         else:
             t = m.lap_time(self.driver, self.compound, self.age, lap)
+            t += self.lap_noise * _normal(self.seed, "lap", self.driver, lap)
 
         # Each part of a stop is charged on its own lap, at that lap's neutral discount. A lap
         # that is both an out-lap and an in-lap (back-to-back stops) pays both parts.
@@ -368,6 +379,11 @@ class RaceSim:
         self.r_end[:, k] += np.cumsum(delta)
         return True
 
+    @property
+    def stopping(self) -> bool:
+        """True after an in-lap: the next lap is the out-lap, so there's no call to make."""
+        return self._next_tyres is not None
+
     def lap1_stop(self, compound: str, start_age: int = 0) -> None:
         """Choose the tyres for a stop at the end of lap 1. Lap 1 is real, so only a driver who
         really stopped then can; the in-lap's pit time is already in the real lap 1."""
@@ -420,11 +436,11 @@ class SimResult:
 
 def simulate_laps(model: RaceModel, laps: pd.DataFrame, driver: str, strategy: list[Stint], *,
                   to_lap: int | None = None, penalties: list[Penalty] = (), traffic: bool = True,
-                  reactive_rivals: bool = True, seed: int = 0) -> SimResult:
+                  reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE) -> SimResult:
     """Run a whole strategy through RaceSim, from lap 2 to `to_lap` (default: the flag)."""
     to_lap = to_lap or model.total_laps
     sim = RaceSim(model, laps, driver, penalties=penalties, traffic=traffic,
-                  reactive_rivals=reactive_rivals, seed=seed)
+                  reactive_rivals=reactive_rivals, seed=seed, lap_noise=lap_noise)
     if strategy[0].compound != sim.compound:
         raise ValueError(f"{driver} started on {sim.compound}, strategy starts on {strategy[0].compound}")
     stops = {st.end_lap: nxt for st, nxt in zip(strategy, strategy[1:])}
