@@ -16,6 +16,11 @@ Every run is scored against the **real strategy replayed through the same simula
 
 Raw rows: [final-results-runs.jsonl](final-results-runs.jsonl) (one line per run). Summary: [final-results-summary.csv](final-results-summary.csv).
 
+**Code:** the sweep ran on `data/get-state` at `cc27ca8` (#41), merged locally with `agents/multi-agent` at
+`e636c22` (local merge `1e44c54`), on Linux (WSL). The rows predate the harness's `compounds` and
+`rule_broken` columns (`b41c6fa`). A separate check read the ego's compound on every lap of all 315 logs:
+no run finished a dry race on one compound, so no row would be flagged.
+
 ## Summary
 
 | System | Timed / runs | Mean vs real | Median vs real | Faster than real | Same or better place | Mean place change | Mean stops |
@@ -28,11 +33,28 @@ Raw rows: [final-results-runs.jsonl](final-results-runs.jsonl) (one line per run
 
 **Multi-agent against single agent, paired** (same race, driver and seed; 52 pairs timed for both):
 - The multi-agent system is **2.6 s faster on the mean** (median 2.5 s) and faster in 62% of pairs.
-- It finishes ahead in 27% of pairs and behind in 21%.
+- Over all 63 paired runs, including ones scored on place only, it finishes ahead in 27% and behind in 21%.
 - Wilcoxon signed-rank test on time: **p = 0.14**, so not significant at 3 seeds.
 
-The rule-based and optimiser numbers match Aidan's harness run exactly, which confirms the harness
-reproduces its results.
+**Reproducibility:**
+- The rule-based baseline and the real-strategy reference match Aidan's harness run run for run.
+- The optimiser picks different stop laps in 10 of 63 runs (e.g. Spielberg LIN s1: [22, 38, 52] here, [22, 46]
+  on his Mac). That moves its mean by about 0.1 s: +1.95 s here vs his +1.86 s; median +2.42 vs +2.17 s.
+- Current `main` gives the same result as this sweep on this machine. So the difference is between
+  machines, not commits: floating-point differences flip near-tied plans.
+
+## Cost
+
+Calls and tokens over all 63 runs per system, priced at GPT-6 Luna's $0.10 / $0.50 per million tokens in / out:
+
+| System | LLM calls | Per run | Tokens in | Tokens out | Cost | Per run |
+|---|---|---|---|---|---|---|
+| single_agent | 7,863 | 125 | 27.9M | 1.15M | $3.36 | $0.053 |
+| multi_agent | 9,511 | 151 | 28.8M | 3.71M | $4.73 | $0.075 |
+
+The multi-agent system makes about 20% more calls than the single agent. Event routing means most laps
+call no agent at all, so it costs only about 40% more, for a 2.6 s mean gain. The ablations
+([ablation-results.md](ablation-results.md)) put fixed routing at about 3x the tokens of event routing.
 
 ## By race
 

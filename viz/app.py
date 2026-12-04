@@ -191,7 +191,8 @@ def agent_panel(run: Run, lap: int) -> None:
         new = plan.get("lap") == lap
         when = ("revised this lap" if plan.get("revised") else "committed this lap") if new else f"since lap {plan.get('lap')}"
         st.markdown(f"**Plan A** ({when})")
-        stops = plan.get("plan_a") or []
+        # A stop taken drops out of Plan A without a new plan event: show only stops still ahead.
+        stops = [s for s in plan.get("plan_a") or [] if s.get("lap", 0) >= lap]
         st.markdown(", ".join(f"box end of lap {s['lap']} → {s['compound'].title()}" for s in stops) or "no more stops")
         for c in plan.get("contingencies") or []:
             st.markdown(f"- {c}")
@@ -217,11 +218,15 @@ def result_metrics(run: Run, ref: Run | None) -> None:
         return
     c = st.columns(5)
     ref_r = ref.info.result if ref else None
+    dpos = r["position"] - ref_r["position"] if ref_r else None
+    dt = round(r["race_time"] - ref_r["race_time"], 1) if ref_r else None
+    # A zero change gets a grey "±0", not a red up arrow.
     c[0].metric("Finish", f"P{r['position']}",
-                delta=None if not ref_r else f"{r['position'] - ref_r['position']:+d} vs {ref.info.system}",
-                delta_color="inverse")
+                delta=None if dpos is None else (f"±0 vs {ref.info.system}" if dpos == 0 else f"{dpos:+d} vs {ref.info.system}"),
+                delta_color="off" if dpos == 0 else "inverse")
     c[1].metric("Race time", f"{r['race_time']:.1f} s",
-                delta=None if not ref_r else f"{r['race_time'] - ref_r['race_time']:+.1f} s", delta_color="inverse")
+                delta=None if dt is None else ("±0.0 s" if dt == 0 else f"{dt:+.1f} s"),
+                delta_color="off" if dt == 0 else "inverse")
     c[2].metric("Stops (in-laps)", ", ".join(map(str, r["stops"])) or "none")
     c[3].metric("Penalty", f"{r.get('penalty_at_flag', 0):.0f} s")
     t = run.tokens()
