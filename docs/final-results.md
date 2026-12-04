@@ -14,7 +14,7 @@ Every run is scored against the **real strategy replayed through the same simula
 - **Runs whose lap count differs from the reference** (one of them lapped) are scored on place only. That's
   the gap between "runs" and "timed".
 
-Raw rows: `results/final_all/runs.jsonl`, in the run worktree. Summary: [final-results-summary.csv](final-results-summary.csv).
+Raw rows: [final-results-runs.jsonl](final-results-runs.jsonl) (one line per run). Summary: [final-results-summary.csv](final-results-summary.csv).
 
 ## Summary
 
