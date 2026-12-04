@@ -6,6 +6,7 @@ A source turns one race into four things:
     race_control  one row per race control message, RC_COLUMNS
     results       final classification (evaluation only), RESULT_COLUMNS
     meta          dict: race info, drivers, source, warnings
+    weather       one row per weather reading (about one a minute), WEATHER_COLUMNS
 
 Each source fills the per-lap facts it knows (times, tyres, pits, track status) and
 then calls finish(), which derives the columns that must mean the same thing whatever
@@ -21,12 +22,19 @@ import pandas as pd
 
 from data.schema import Compound, TrackStatus
 
+SPEED_SECTOR_COLUMNS = [
+    "speed_trap", "speed_i1", "speed_i2",  # km/h: speed trap and the two intermediate points
+    "sector_1", "sector_2", "sector_3",    # seconds; NaN where the source has no reading
+]
 LAP_COLUMNS = [
     "driver", "driver_number", "lap", "lap_time", "lap_start", "lap_end", "position",
     "compound", "tyre_age", "stint", "pit_in", "pit_out", "track_status", "is_accurate",
+    *SPEED_SECTOR_COLUMNS,
 ]
 RC_COLUMNS = ["lap", "time", "category", "flag", "scope", "sector", "driver", "message"]
 RESULT_COLUMNS = ["driver", "driver_number", "position", "laps", "dnf", "dns", "dsq", "points"]
+# time: seconds from the start of lap 1, the same clock as race control (negative before the start).
+WEATHER_COLUMNS = ["time", "air_temp", "track_temp", "humidity", "rainfall"]
 
 # Higher wins when several statuses overlap one lap.
 STATUS_RANK = {TrackStatus.GREEN: 0, TrackStatus.YELLOW: 1, TrackStatus.VSC: 2, TrackStatus.SC: 3, TrackStatus.RED: 4}
@@ -46,14 +54,17 @@ def race_id(year: int, location: str) -> str:
     return f"{year}_{slug(location)}"
 
 
-def finish(laps: pd.DataFrame, rc: pd.DataFrame, results: pd.DataFrame, meta: dict):
-    """Derive the shared columns and checks. Returns (laps, race_control, results, meta).
+def finish(laps: pd.DataFrame, rc: pd.DataFrame, results: pd.DataFrame, meta: dict, weather: pd.DataFrame):
+    """Derive the shared columns and checks. Returns (laps, race_control, results, meta, weather).
 
-    laps needs every LAP_COLUMNS column except position and is_accurate, and may carry
-    source_accurate (False where the source itself distrusts a lap's timing).
-    Times (lap_start, lap_end, rc time) are seconds from the start of lap 1.
+    laps needs every LAP_COLUMNS column except position and is_accurate (speed and sector
+    columns may be missing: they become NaN), and may carry source_accurate (False where
+    the source itself distrusts a lap's timing).
+    Times (lap_start, lap_end, rc and weather time) are seconds from the start of lap 1.
     """
     laps = laps.copy()
+    for col in SPEED_SECTOR_COLUMNS:
+        laps[col] = pd.to_numeric(laps[col], errors="coerce").astype(float) if col in laps else float("nan")
     known = set(Compound.__members__)
     laps["compound"] = [c if c in known else Compound.UNKNOWN.value for c in laps["compound"]]
     for col in ("lap", "driver_number", "stint", "tyre_age"):
@@ -73,9 +84,13 @@ def finish(laps: pd.DataFrame, rc: pd.DataFrame, results: pd.DataFrame, meta: di
     laps = laps[LAP_COLUMNS].sort_values(["lap", "position"]).reset_index(drop=True)
     rc = rc[RC_COLUMNS].sort_values("time", kind="stable").reset_index(drop=True)
     results = results[RESULT_COLUMNS].reset_index(drop=True)
+    weather = weather.reindex(columns=WEATHER_COLUMNS).astype(
+        {"time": float, "air_temp": float, "track_temp": float, "humidity": float})
+    weather["rainfall"] = weather["rainfall"].fillna(False).astype(bool)
+    weather = weather.sort_values("time").reset_index(drop=True)
 
     meta = {**meta, "warnings": meta.get("warnings", []) + validate(laps, results, meta)}
-    return laps, rc, results, meta
+    return laps, rc, results, meta, weather
 
 
 def validate(laps: pd.DataFrame, results: pd.DataFrame, meta: dict) -> list[str]:

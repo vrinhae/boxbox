@@ -25,6 +25,10 @@ NAME = "openf1"
 API = "https://api.openf1.org/v1"
 RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "cache" / "openf1"
 ENDPOINTS = ("drivers", "laps", "stints", "pit", "race_control", "weather", "session_result")
+# OpenF1 field -> our column
+SPEED_SECTOR_FIELDS = {"st_speed": "speed_trap", "i1_speed": "speed_i1", "i2_speed": "speed_i2",
+                       "duration_sector_1": "sector_1", "duration_sector_2": "sector_2", "duration_sector_3": "sector_3"}
+WEATHER_FIELDS = {"air_temperature": "air_temp", "track_temperature": "track_temp", "humidity": "humidity", "rainfall": "rainfall"}
 
 
 # ---------- Fetching ----------
@@ -91,16 +95,31 @@ def _ts(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, utc=True, format="ISO8601")
 
 
+VSC_CLEAR_WAIT = pd.Timedelta(seconds=60)  # "TRACK CLEAR" normally follows "VSC ENDING" within 10-15 s
+RESTART = ("STANDING START", "ROLLING START", "FORMATION LAP")  # race control messages when a red flag ends
+
+
+def _is_red(flag: str, msg: str) -> bool:
+    # OpenF1 2026 sends red flags as category "Other", "RED FLAG - RACE SUSPENDED", with no flag value.
+    return flag == "RED" or (msg.startswith("RED FLAG") and "LIFTED" not in msg)
+
+
 def status_periods(race_control: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp, TrackStatus]]:
     """Turn race control messages into (start, end, status) periods.
 
-    SC runs from deployment to the next track-wide green or "TRACK CLEAR";
-    VSC from deployment to "VSC ENDING"; red flags to the next green.
+    SC runs from deployment to the next track-wide green or "TRACK CLEAR".
+    VSC runs from deployment until the track is cleared after "VSC ENDING" (as in
+    F1's own track status feed, which FastF1 reads).
+    A red flag runs until the race restarts: the last restart message ("STANDING
+    START", "ROLLING START", "EXTRA FORMATION LAP") before the next red flag, so the
+    restart lap is RED too. A "TRACK CLEAR" during the stoppage doesn't end it.
     Sector yellows run until that sector is cleared (or the whole track is).
     """
     periods = []
     open_: dict[str, tuple[pd.Timestamp, TrackStatus]] = {}  # key -> (start, status)
     end_of_race = race_control["date"].max() if len(race_control) else pd.Timestamp.now(tz="UTC")
+    vsc_ending = None                 # time of "VSC ENDING", while waiting for the track to be cleared
+    red_start = last_restart = None   # red flag: when it was shown, and the latest restart message since
 
     def close(key, at):
         if key in open_:
@@ -108,19 +127,30 @@ def status_periods(race_control: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Ti
             periods.append((start, at, status))
 
     text = race_control[["category", "flag", "scope", "message"]].fillna("")
-    for m in race_control.assign(**text).sort_values("date").itertuples():
+    msgs = race_control.assign(**text).sort_values("date", kind="stable")
+    for m in msgs.itertuples():
         msg, flag, at = m.message.upper(), m.flag.upper(), m.date
         track_wide = m.scope == "Track"
+        if vsc_ending is not None and at > vsc_ending + VSC_CLEAR_WAIT:   # no "TRACK CLEAR" came: end it there
+            close("vsc", vsc_ending)
+            vsc_ending = None
         if m.category == "SafetyCar":
             if "VIRTUAL" in msg or msg.startswith("VSC"):
                 if "DEPLOYED" in msg:
                     open_.setdefault("vsc", (at, TrackStatus.VSC))
-                elif "ENDING" in msg:
-                    close("vsc", at)
+                    vsc_ending = None
+                elif "ENDING" in msg and "vsc" in open_:
+                    vsc_ending = at
             elif "DEPLOYED" in msg:
                 open_.setdefault("sc", (at, TrackStatus.SC))
-        elif flag == "RED":
-            open_.setdefault("red", (at, TrackStatus.RED))
+        elif _is_red(flag, msg):
+            if red_start is not None and last_restart is not None:   # a new stoppage after a restart
+                periods.append((red_start, last_restart, TrackStatus.RED))
+                red_start = None
+            if red_start is None:                                     # else: another message for the same stoppage
+                red_start, last_restart = at, None
+        elif red_start is not None and any(k in msg for k in RESTART):
+            last_restart = at
         elif flag in ("YELLOW", "DOUBLE YELLOW") and m.scope == "Sector":
             open_.setdefault(f"sector{m.sector}", (at, TrackStatus.YELLOW))
         elif flag == "CLEAR" and m.scope == "Sector":
@@ -128,12 +158,18 @@ def status_periods(race_control: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Ti
         if (flag in ("GREEN", "CLEAR") and track_wide) or msg == "TRACK CLEAR":
             for key in [k for k in open_ if k != "vsc"]:
                 close(key, at)
+            if vsc_ending is not None:
+                close("vsc", at)
+                vsc_ending = None
         if flag == "CHEQUERED":
             for key in list(open_):
                 close(key, at)
+
+    if red_start is not None:
+        periods.append((red_start, last_restart or end_of_race, TrackStatus.RED))
     for key in list(open_):
         close(key, end_of_race)
-    return periods
+    return sorted(periods, key=lambda p: p[0])
 
 
 def build_race(raw: dict[str, list[dict]], session: dict):
@@ -141,8 +177,9 @@ def build_race(raw: dict[str, list[dict]], session: dict):
     drivers = {d["driver_number"]: d for d in raw["drivers"]}
     code = {n: d["name_acronym"] for n, d in drivers.items()}
 
-    laps = pd.DataFrame(raw["laps"])[["driver_number", "lap_number", "date_start", "lap_duration", "is_pit_out_lap"]]
-    laps = laps[laps["driver_number"].isin(code)].rename(columns={"lap_number": "lap"})
+    laps = pd.DataFrame(raw["laps"]).reindex(columns=["driver_number", "lap_number", "date_start", "lap_duration",
+                                                      "is_pit_out_lap", *SPEED_SECTOR_FIELDS])
+    laps = laps[laps["driver_number"].isin(code)].rename(columns={"lap_number": "lap", **SPEED_SECTOR_FIELDS})
     laps["date_start"] = _ts(laps["date_start"])
     laps = laps.sort_values(["driver_number", "lap"]).reset_index(drop=True)
 
@@ -208,7 +245,9 @@ def build_race(raw: dict[str, list[dict]], session: dict):
         "source": NAME,
         "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
     }
-    return finish(laps, rc, results, meta)
+    weather = pd.DataFrame(raw["weather"]).reindex(columns=["date", *WEATHER_FIELDS]).rename(columns=WEATHER_FIELDS)
+    weather["time"] = (_ts(weather["date"]) - race_start).dt.total_seconds().round(3)
+    return finish(laps, rc, results, meta, weather)
 
 
 # ---------- Season overview ----------
@@ -230,7 +269,7 @@ def survey(year: int) -> pd.DataFrame:
             "rain": any(w.get("rainfall") for w in fetch("weather", key)),
             "sc": sum("SAFETY CAR DEPLOYED" in m and "VIRTUAL" not in m for m in messages),
             "vsc": sum(("VSC DEPLOYED" in m or "VIRTUAL SAFETY CAR DEPLOYED" in m) for m in messages),
-            "red": sum((m.get("flag") or "") == "RED" for m in rc),
+            "red": sum(_is_red((m.get("flag") or "").upper(), (m.get("message") or "").upper()) for m in rc),
             "dnf": sum(bool(r.get("dnf") or r.get("dns")) for r in results),
             "stops": len(fetch("pit", key)),
         })

@@ -13,6 +13,7 @@ one folder, committed to git so nobody needs a data server again:
       laps.parquet          one row per driver per completed lap (LapRecord fields + timing)
       race_control.parquet  one row per race control message
       results.parquet       final classification: for evaluation only, never for agents
+      weather.parquet       one row per weather reading: air/track temp, humidity, rain
       meta.json             race info, drivers, source, and any data warnings
 
 Raw downloads are cached under data/cache/<source>/ (gitignored).
@@ -41,12 +42,13 @@ DEFAULT_SOURCE = openf1.NAME
 
 
 def write_race(laps: pd.DataFrame, rc: pd.DataFrame, results: pd.DataFrame, meta: dict,
-               races_dir: Path | str = RACES_DIR) -> Path:
+               weather: pd.DataFrame, races_dir: Path | str = RACES_DIR) -> Path:
     out = Path(races_dir) / meta["race_id"]
     out.mkdir(parents=True, exist_ok=True)
     laps.to_parquet(out / "laps.parquet", index=False)
     rc.to_parquet(out / "race_control.parquet", index=False)
     results.to_parquet(out / "results.parquet", index=False)
+    weather.to_parquet(out / "weather.parquet", index=False)
     (out / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return out
 

@@ -10,9 +10,10 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from data.loader import load_race, read_race
+from data.loader import RACES_DIR, load_race, read_race
 from data.schema import TrackStatus
 from data.sources import fastf1 as ff1_source
+from data.sources.common import SPEED_SECTOR_COLUMNS, WEATHER_COLUMNS
 from data.sources.openf1 import build_race, find_session, status_periods
 
 START = pd.Timestamp("2026-06-28T13:00:00Z")
@@ -24,8 +25,18 @@ def t(seconds):
     return (START + pd.Timedelta(seconds=seconds)).isoformat()
 
 
+def speeds_and_sectors(n, number, duration):
+    """Made-up readings shared by both fixtures: speed trap 300 + car number, sectors 30/40/30% of the lap.
+    No sector 1 on lap 1 (OpenF1 usually lacks it) and no sectors without a lap time."""
+    s1, s2 = (None, None) if duration is None else (round(duration * 0.3, 3), round(duration * 0.4, 3))
+    s3 = None if duration is None else round(duration - s1 - s2, 3)
+    return 300.0 + n, 250.0, 260.0, (None if number == 1 else s1), s2, s3
+
+
 def lap(n, number, start, duration, out=False):
-    return {"driver_number": n, "lap_number": number, "date_start": t(start), "lap_duration": duration, "is_pit_out_lap": out}
+    trap, i1, i2, s1, s2, s3 = speeds_and_sectors(n, number, duration)
+    return {"driver_number": n, "lap_number": number, "date_start": t(start), "lap_duration": duration, "is_pit_out_lap": out,
+            "st_speed": trap, "i1_speed": i1, "i2_speed": i2, "duration_sector_1": s1, "duration_sector_2": s2, "duration_sector_3": s3}
 
 
 RAW = {
@@ -51,7 +62,10 @@ RAW = {
         {"date": t(120), "lap_number": 2, "category": "SafetyCar", "flag": None, "scope": "Track", "sector": None, "driver_number": None, "message": "VSC DEPLOYED"},
         {"date": t(150), "lap_number": 2, "category": "SafetyCar", "flag": None, "scope": "Track", "sector": None, "driver_number": None, "message": "VSC ENDING"},
     ],
-    "weather": [{"rainfall": 0}],
+    "weather": [
+        {"date": t(-120), "air_temperature": 25.0, "track_temperature": 40.0, "humidity": 50.0, "rainfall": 0},
+        {"date": t(150), "air_temperature": 25.5, "track_temperature": 41.5, "humidity": 49.0, "rainfall": 0},
+    ],
     "session_result": [
         {"driver_number": 1, "position": 1, "number_of_laps": 3, "dnf": False, "dns": False, "dsq": False, "points": 25},
         {"driver_number": 2, "position": 2, "number_of_laps": 3, "dnf": False, "dns": False, "dsq": False, "points": 18},
@@ -71,7 +85,7 @@ def row(laps, driver, n):
 
 
 def test_meta(built):
-    _, _, _, meta = built
+    meta = built[3]
     assert meta["race_id"] == "2026_sao_paulo"
     assert meta["total_laps"] == 3
     assert meta["drivers"]["BBB"] == {"number": 2, "team": "Team B", "name": "Bob B"}
@@ -110,10 +124,25 @@ def test_vsc_marks_overlapping_laps(built):
 
 
 def test_results_kept_apart_and_warnings(built):
-    _, rc, results, meta = built
+    _, rc, results, meta, _ = built
     assert results.set_index("driver").loc["CCC", "dnf"]
     assert list(rc["message"]) == ["GREEN LIGHT - PIT EXIT OPEN", "VSC DEPLOYED", "VSC ENDING"]
     assert meta["warnings"] == ["BBB: stint 1 is 1 lap long"]
+
+
+def test_speed_trap_and_sectors(built):
+    laps = built[0]
+    first, second = row(laps, "AAA", 1), row(laps, "AAA", 2)
+    assert (second.speed_trap, second.speed_i1, second.speed_i2) == (301.0, 250.0, 260.0)
+    assert (second.sector_1, second.sector_2, second.sector_3) == (28.5, 38.0, 28.5)
+    assert pd.isna(first.sector_1) and first.sector_2 == 36.0  # missing readings stay NaN
+
+
+def test_weather_on_the_race_control_clock(built):
+    weather = built[4]
+    assert list(weather.columns) == ["time", "air_temp", "track_temp", "humidity", "rainfall"]
+    assert list(weather["time"]) == [-120.0, 150.0]  # readings before the start are negative
+    assert list(weather["track_temp"]) == [40.0, 41.5] and weather["rainfall"].dtype == bool
 
 
 def test_status_periods_sector_yellow_and_sc():
@@ -126,6 +155,55 @@ def test_status_periods_sector_yellow_and_sc():
     got = [(s, e, status) for s, e, status in status_periods(rc)]
     assert (START, START + pd.Timedelta(seconds=10), TrackStatus.YELLOW) in got
     assert (START + pd.Timedelta(seconds=20), START + pd.Timedelta(seconds=90), TrackStatus.SC) in got
+
+
+def rc_rows(*rows):
+    return pd.DataFrame([{"date": START + pd.Timedelta(seconds=sec), "category": cat, "flag": flag, "scope": scope,
+                          "sector": None, "message": msg} for sec, cat, flag, scope, msg in rows])
+
+
+def test_red_flag_runs_to_the_restart():
+    # As OpenF1 sends them in 2026: red flag as an "Other" message, a TRACK CLEAR while stopped,
+    # then restart messages; the restart lap is part of the stoppage.
+    got = status_periods(rc_rows(
+        (100, "SafetyCar", None, None, "SAFETY CAR DEPLOYED"),
+        (150, "Other", None, None, "RED FLAG - RACE SUSPENDED"),
+        (250, "Flag", "CLEAR", "Track", "TRACK CLEAR"),
+        (1800, "Other", None, None, "STANDING START"),
+        (1950, "Other", None, None, "EXTRA FORMATION LAP"),
+        (2000, "Flag", "GREEN", "Track", "GREEN LIGHT - PIT EXIT OPEN"),
+    ))
+    at = lambda sec: START + pd.Timedelta(seconds=sec)  # noqa: E731
+    assert (at(150), at(1950), TrackStatus.RED) in got
+    assert (at(100), at(250), TrackStatus.SC) in got
+
+
+def test_two_red_flags_and_a_race_ending_under_red():
+    got = [p for p in status_periods(rc_rows(
+        (100, "Flag", "RED", "Track", "RED FLAG"),
+        (101, "Other", None, None, "RED FLAG - RACE SUSPENDED"),  # same stoppage
+        (900, "Other", None, None, "ROLLING START"),
+        (2000, "Other", None, None, "RED FLAG - RACE SUSPENDED"),
+        (2100, "Other", None, None, "CAR 1 (AAA) UNDER INVESTIGATION"),
+    )) if p[2] == TrackStatus.RED]
+    at = lambda sec: START + pd.Timedelta(seconds=sec)  # noqa: E731
+    assert got == [(at(100), at(900), TrackStatus.RED), (at(2000), at(2100), TrackStatus.RED)]
+
+
+def test_vsc_runs_until_the_track_is_clear():
+    got = status_periods(rc_rows(
+        (100, "SafetyCar", None, "Track", "VIRTUAL SAFETY CAR DEPLOYED"),
+        (130, "Flag", "CLEAR", "Track", "TRACK CLEAR"),  # before VSC ENDING: doesn't end it
+        (200, "SafetyCar", None, "Track", "VSC ENDING"),
+        (212, "Flag", "CLEAR", "Track", "TRACK CLEAR"),
+    ))
+    assert got == [(START + pd.Timedelta(seconds=100), START + pd.Timedelta(seconds=212), TrackStatus.VSC)]
+    no_clear = status_periods(rc_rows(
+        (100, "SafetyCar", None, "Track", "VSC DEPLOYED"),
+        (200, "SafetyCar", None, "Track", "VSC ENDING"),
+        (900, "Other", None, None, "CAR 1 (AAA) TIME 1:31.000 DELETED"),
+    ))
+    assert no_clear == [(START + pd.Timedelta(seconds=100), START + pd.Timedelta(seconds=200), TrackStatus.VSC)]
 
 
 def test_find_session_by_name_or_key():
@@ -151,6 +229,12 @@ def test_committed_races_are_consistent(race_id):
         assert list(g.sort_values("lap")["lap"]) == list(range(1, len(g) + 1))
     assert laps["lap"].max() == meta["total_laps"]
     assert set(laps["driver"]) <= set(meta["drivers"])
+    # Sector times are nearly complete; OpenF1 itself lacks some speed readings (25% of speed traps at Budapest).
+    present = laps[SPEED_SECTOR_COLUMNS].notna().mean()
+    assert present[["sector_1", "sector_2", "sector_3"]].min() > 0.99 and present.min() > 0.5
+    weather = pd.read_parquet(RACES_DIR / race_id / "weather.parquet")
+    assert list(weather.columns) == WEATHER_COLUMNS and len(weather) > 60
+    assert weather["time"].is_monotonic_increasing and weather["track_temp"].between(5, 70).all()
 
 
 # ---------- FastF1: the same race as a stand-in FastF1 session ----------
@@ -161,7 +245,10 @@ NAT = pd.NaT
 
 def ff_lap(code, number, n, start, end, lap_time, compound, life, stint, status="1", pit_in=False, pit_out=None):
     s = lambda x: NAT if x is None else T0 + pd.Timedelta(seconds=x)  # noqa: E731
+    td = lambda x: NAT if x is None else pd.Timedelta(seconds=x)  # noqa: E731
+    trap, i1, i2, s1, s2, s3 = speeds_and_sectors(number, n, lap_time)
     return {
+        "SpeedST": trap, "SpeedI1": i1, "SpeedI2": i2, "Sector1Time": td(s1), "Sector2Time": td(s2), "Sector3Time": td(s3),
         "Driver": code, "DriverNumber": str(number), "LapNumber": float(n), "LapStartTime": s(start), "Time": s(end),
         "LapTime": NAT if lap_time is None else pd.Timedelta(seconds=lap_time), "Compound": compound, "TyreLife": float(life),
         "Stint": float(stint), "PitInTime": s(end - 2) if pit_in else NAT, "PitOutTime": s(pit_out),
@@ -196,7 +283,9 @@ def ff_session(laps=FF1_LAPS):
         {"DriverNumber": "3", "Abbreviation": "CCC", "TeamName": "Team C", "FullName": "Cat C", "Position": 3.0, "ClassifiedPosition": "R", "Laps": 2.0, "Points": 0.0},
     ])
     return SimpleNamespace(
-        laps=laps, results=results, race_control_messages=rc, weather_data=pd.DataFrame({"Rainfall": [False]}),
+        laps=laps, results=results, race_control_messages=rc, weather_data=pd.DataFrame({
+            "Time": [T0 - pd.Timedelta(seconds=120), T0 + pd.Timedelta(seconds=150)],
+            "AirTemp": [25.0, 25.5], "TrackTemp": [40.0, 41.5], "Humidity": [50.0, 49.0], "Rainfall": [False, False]}),
         event=pd.Series({"EventDate": pd.Timestamp("2026-06-28"), "Location": "São Paulo", "Country": "Brazil"}),
         session_info={"Key": 9000, "Meeting": {"Circuit": {"ShortName": "Interlagos"}}}, date=pd.Timestamp("2026-06-28 13:00"),
     )
@@ -209,6 +298,10 @@ def built_ff1():
 
 def test_fastf1_and_openf1_give_the_same_laps(built, built_ff1):
     pd.testing.assert_frame_equal(built_ff1[0], built[0], check_dtype=False)
+
+
+def test_fastf1_and_openf1_give_the_same_weather(built, built_ff1):
+    pd.testing.assert_frame_equal(built_ff1[4], built[4])
 
 
 def test_fastf1_meta_matches_openf1(built, built_ff1):
