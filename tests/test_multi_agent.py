@@ -310,8 +310,28 @@ def test_planned_stop_on_a_tyre_nobody_has_run_uses_the_nearest_one():
     from types import SimpleNamespace
     from agents.multi import _seen_compound
     from data.schema import Compound
-    snap = SimpleNamespace(history=[SimpleNamespace(compound=Compound.MEDIUM), SimpleNamespace(compound=Compound.SOFT)])
-    assert _seen_compound("HARD", snap) == "MEDIUM"
-    assert _seen_compound("SOFT", snap) == "SOFT"
-    snap = SimpleNamespace(history=[SimpleNamespace(compound=Compound.SOFT), SimpleNamespace(compound=Compound.HARD)])
-    assert _seen_compound("MEDIUM", snap) == "HARD"          # tie: the harder one
+    def snap(field, used):
+        return SimpleNamespace(history=[SimpleNamespace(compound=c) for c in field],
+                               ego=SimpleNamespace(compounds_used=tuple(used)))
+    S, M, H = Compound.SOFT, Compound.MEDIUM, Compound.HARD
+    assert _seen_compound("HARD", snap([M, S], [S])) == "MEDIUM"
+    assert _seen_compound("SOFT", snap([M, S], [M])) == "SOFT"
+    assert _seen_compound("MEDIUM", snap([S, H], [S, H])) == "HARD"     # tie: the harder one
+    # Marina Bay HAD: on MEDIUM, nobody ran HARD; the nearest (MEDIUM) would break the two-compound rule
+    assert _seen_compound("HARD", snap([M, S], [M])) == "SOFT"
+    assert _seen_compound("HARD", snap([M, S], [M, S])) == "MEDIUM"     # rule already met
+    assert _seen_compound("HARD", snap([M], [M])) == "MEDIUM"           # nothing else run: no better option
+
+
+def test_engineer_box_on_a_planned_tyre_nobody_has_run_still_stops_legally():
+    """Plan A says HARD (nobody ran it) and the Engineer says box without naming a tyre: it used to
+    stay out ("not available"); now it stops on a tyre that changes compound."""
+    from agents.multi import Plan
+    from data.schema import Compound
+    agent = MultiAgent(client=None, model="fake")
+    agent.plan = Plan([{"lap": 21, "compound": "HARD"}], [], 1, "one stop")
+    snap = NS(lap=20, history=[NS(compound=Compound.MEDIUM), NS(compound=Compound.SOFT)],
+              ego=NS(compounds_used=(Compound.MEDIUM,)))
+    d = agent._final(snap, {"action": "box", "reason": "box now"})
+    assert d.box and d.compound == "SOFT"
+    assert agent.plan.stops == []                     # the planned stop counts as taken
