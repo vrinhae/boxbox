@@ -302,3 +302,16 @@ def test_an_unplanned_stop_forces_the_next_plan_in():
     assert agent.plan.stops == [{"lap": 30, "compound": "HARD"}]
     agent._adopt(snap, proposal, force=True)                            # after an unplanned stop: taken
     assert agent.plan.stops == [{"lap": 35, "compound": "HARD"}]
+
+
+
+def test_planned_stop_on_a_tyre_nobody_has_run_uses_the_nearest_one():
+    """Marina Bay 2026: nobody ran HARD, and a Plan-A stop to HARD crashed the replay."""
+    from types import SimpleNamespace
+    from agents.multi import _seen_compound
+    from data.schema import Compound
+    snap = SimpleNamespace(history=[SimpleNamespace(compound=Compound.MEDIUM), SimpleNamespace(compound=Compound.SOFT)])
+    assert _seen_compound("HARD", snap) == "MEDIUM"
+    assert _seen_compound("SOFT", snap) == "SOFT"
+    snap = SimpleNamespace(history=[SimpleNamespace(compound=Compound.SOFT), SimpleNamespace(compound=Compound.HARD)])
+    assert _seen_compound("MEDIUM", snap) == "HARD"          # tie: the harder one
