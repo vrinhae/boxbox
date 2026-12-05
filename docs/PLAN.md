@@ -2,6 +2,31 @@
 
 Owners: **Valarie**, **Aidan**. Update this file in the same PR as the work it describes.
 
+## In flight (2026-12-04, Valarie)
+
+Status for both of us. Delete this section when these land.
+- **Slides: keep going, but every result number will change.** Use `docs/final-results.md` for
+  layout only; Valarie will send the new numbers after the rerun (see the simulator item below).
+- **Simulator rebuild, started 2026-12-04 evening** (`sim/simulate.py`, `sim/validate.py`):
+  - Why: our car's laps from lap 2 were all predicted by the lap-time model, so even the real team's
+    own stops replayed wrong (Monza: Antonelli won, but his real strategy came out P5).
+  - Change: our car now drives its own real laps, and the model only adds the difference where our
+    strategy differs (tyres, stops). This is the method reactive rivals already use. Replaying the
+    real strategy then gives the real race.
+  - Then: revalidate the simulator and rerun the final evaluation; `final-results.md` and the
+    results slides get new numbers.
+  - Please don't edit `sim/` until it lands.
+- **Multi-agent improvements, being tested** (branch `agents/red-flag-optimiser`):
+  - the Strategist and Engineer are told a stop under a red flag is free (Monza was −19 s median);
+  - a new `plan_search` tool gives the Strategist the optimiser's full search as a starting point.
+  Checked on the 9-pair ablation set first. Only if that's a clear gain: rerun the final evaluation's
+  63 multi-agent runs and update `final-results.md`.
+  Please don't edit `agents/multi.py`, `tools/registry.py` or `tools/strategy.py` until it lands.
+- **Viewer, every driver** (branch `viz/all-drivers`, PR coming): `eval.fill_viewer` runs every
+  driver into `logs/viewer/`; drivers who retired run up to their retirement lap with "no info"
+  after; a "Run a new replay" button. The AI runs for all drivers are in progress; the logs will
+  be shared as a zip on a GitHub release (too big for the repo).
+
 ## Current week: Week 1
 
 ### Aidan: data layer
