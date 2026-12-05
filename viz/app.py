@@ -1,10 +1,10 @@
 """PitWall replay viewer (docs/PLAN.md, "Replay viewer").
 
-    streamlit run viz/app.py                  # reads logs/
+    streamlit run viz/app.py                  # reads logs/viewer/ (eval.fill_viewer writes there)
     streamlit run viz/app.py -- --logs other/ # another log directory
 
-Reads logs/*.jsonl only: no agent or LLM calls, no race data. Make a log with eval.replay or
-eval.run, e.g. `python -m eval.run --race 2026_budapest --driver LEC --system multi_agent`.
+Showing a replay reads its log only: no agent or LLM calls, no race data. "Run a new replay" in
+the sidebar starts `python -m eval.fill_viewer` in the background to make a missing one.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def chart(fig: go.Figure) -> None:
 
 def _args():
     p = argparse.ArgumentParser()
-    p.add_argument("--logs", default="logs")
+    p.add_argument("--logs", default="logs/viewer")
     return p.parse_known_args()[0]
 
 
@@ -294,7 +295,13 @@ def result_metrics(run: Run, ref: Run | None) -> None:
         st.warning("This run has no final result (still running, or it crashed).")
         return
     c = st.columns(5)
-    ref_r = ref.info.result if ref else None
+    if r.get("retired_on_lap"):          # a driver who retired in the real race: nothing to score
+        c[0].metric("Finish", f"DNF lap {r['retired_on_lap']}")
+        c[1].metric("Stops (in-laps)", ", ".join(map(str, r["stops"])) or "none")
+        t = run.tokens()
+        c[2].metric("LLM calls", t["calls"], help=f"{t['tokens_in']:,} tokens in, {t['tokens_out']:,} out")
+        return
+    ref_r = ref.info.result if ref and ref.info.result and ref.info.result.get("position") else None
     dpos = r["position"] - ref_r["position"] if ref_r else None
     dt = round(r["race_time"] - ref_r["race_time"], 1) if ref_r else None
     # A zero change gets a grey "±0", not a red up arrow.
@@ -383,8 +390,59 @@ def _label(r: RunInfo | None) -> str:
     if r is None:
         return "nothing"
     res = r.result
-    tail = f" · P{res['position']}" if res else " · unfinished"
+    tail = (f" · DNF lap {res['retired_on_lap']}" if res and res.get("retired_on_lap")
+            else f" · P{res['position']}" if res else " · unfinished")
     return system_name(r.system) + (f" · run {r.seed + 1}" if r.seed or r.system != "real" else "") + tail
+
+
+ROOT = Path(__file__).resolve().parents[1]
+JOBS = "_jobs"
+
+
+@st.cache_data(show_spinner=False)
+def _race_drivers(race_id: str) -> list[tuple[str, int | None]]:
+    from eval.fill_viewer import drivers_for
+    return drivers_for(race_id, ROOT / "data" / "races")
+
+
+def _progress(path: Path) -> tuple[int, bool]:
+    """(last lap logged, finished) for a run's log."""
+    lap, done = 0, False
+    if path.exists():
+        for line in path.read_text().splitlines():
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if e.get("event") == "lap_state":
+                lap, done = max(lap, int(e.get("lap", 0))), done or bool(e.get("final"))
+    return lap, done
+
+
+def run_new(log_dir: Path) -> None:
+    """Start a replay that isn't in the logs yet (eval.fill_viewer in the background) and show its progress."""
+    from eval.replay import SYSTEMS, run_id_for
+    with st.sidebar.expander("Run a new replay"):
+        races = sorted(p.name for p in (ROOT / "data" / "races").iterdir() if (p / "results.parquet").exists())
+        race = st.selectbox("Race", races, format_func=race_name, key="new_race")
+        retired = dict(_race_drivers(race))         # driver -> lap they retired on, or None
+        driver = st.selectbox("Driver", list(retired), key="new_driver",
+                              format_func=lambda d: d + (f" (retired lap {retired[d]})" if retired[d] else ""))
+        system = st.selectbox("Who makes the pit calls", sorted(SYSTEMS), format_func=system_name, key="new_system")
+        st.caption("The AI systems need an OpenRouter key (`PITWALL_MODEL` picks the model), cost a few cents and "
+                   "take about 10 minutes. The others are free and take under a minute.")
+        jobs = st.session_state.setdefault(JOBS, [])
+        if st.button("Run it", width="stretch"):
+            out = open(log_dir / f"_{run_id_for(race, driver, system)}.out", "w")
+            subprocess.Popen([sys.executable, "-m", "eval.fill_viewer", race, "--driver", driver, "--systems", system,
+                              "--log-dir", str(log_dir)], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+            jobs.append(run_id_for(race, driver, system))
+        for run_id in jobs:
+            lap, done = _progress(log_dir / f"{run_id}.jsonl")
+            st.caption(f"{'✅' if done else '⏳'} {run_id}: " + ("done, pick it above" if done else f"lap {lap}"))
+        if jobs:
+            st.button("Refresh", width="stretch")
 
 
 def main() -> None:
@@ -394,8 +452,10 @@ def main() -> None:
     runs = _runs(str(log_dir), _stamp(log_dir)) if log_dir.is_dir() else []
     if not runs:
         st.title("PitWall replay")
-        st.info(f"No replay logs in `{log_dir}/`. Make one with e.g.\n\n"
-                "`python -m eval.run --race 2026_budapest --driver LEC --system rule_based`")
+        st.info(f"No replays in `{log_dir}/` yet. Start one from **Run a new replay** in the sidebar, or fill a "
+                "whole race with\n\n`python -m eval.fill_viewer 2026_budapest`")
+        log_dir.mkdir(parents=True, exist_ok=True)
+        run_new(log_dir)
         return
 
     with st.sidebar:
@@ -415,6 +475,7 @@ def main() -> None:
         ref_i = next((i for i, r in enumerate(others) if r.system == "real" and r.seed == info.seed), 0)
         ref_info = st.selectbox("Compare with", [None] + others, index=ref_i + 1 if others else 0, format_func=_label)
         st.caption(f"{len(runs)} replays in `{log_dir}/`. This only reads saved replays: no AI is called.")
+    run_new(log_dir)
 
     run = get_run(info)
     ref = get_run(ref_info) if ref_info else None

@@ -258,3 +258,14 @@ def test_box_on_the_second_last_lap_is_logged_as_staying_out(tmp_path):
     r = replay("synthetic", "AAA", Late(), data=(laps, rc, meta), log_dir=tmp_path, reactive_rivals=False)
     last = [e for e in read_events(tmp_path / f"{r['run_id']}.jsonl") if e["event"] == "decision"][-1]
     assert last["action"] == "stay" and "last one" in last["reason"] and TOTAL not in r["stops"]
+
+
+def test_retired_driver_stops_at_their_lap_and_isnt_scored(tmp_path):
+    laps, rc, meta = race()
+    r = replay("synthetic", "AAA", RuleBased(), data=(laps, rc, meta), log_dir=tmp_path, retire_after=12)
+    assert r["retired_on_lap"] == 12 and r["total_laps"] == TOTAL
+    assert r["position"] is None and r["race_time"] is None
+    events = read_events(tmp_path / f"{r['run_id']}.jsonl")
+    states = [e for e in events if e["event"] == "lap_state" and not e.get("final")]
+    assert [e["lap"] for e in states] == list(range(1, 13))
+    assert max(e["lap"] for e in events if e["event"] == "decision") == 11
