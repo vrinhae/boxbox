@@ -42,11 +42,14 @@ def _line_crossings(snap: LapSnapshot) -> dict[str, dict[int, float]]:
     return out
 
 
+NEUTRAL = {"SC": "safety car", "VSC": "virtual safety car", "RED": "red flag"}
+
+
 def lap_flags(snap: LapSnapshot, driver: str | None = None) -> dict[int, list[str]]:
     """Reasons a driver's laps so far may have been slow other than the tyres, per lap:
     dirty air behind a car, a battle for position, lapping a car (it had blue flags), being
-    lapped (blue flags for us), a yellow flag, a lap deleted for track limits (ran wide).
-    Only laps with a reason are listed. Damage isn't reported in race control in our races:
+    lapped (blue flags for us), a yellow flag, a lap deleted for track limits (ran wide), or a
+    safety car, VSC or red flag (the whole field slowed: no traffic is read from such a lap). Only laps with a reason are listed. Damage isn't reported in race control in our races:
     a slow lap in clean air with no reason here can be the tyres, damage or a mistake."""
     driver = driver or snap.ego_driver
     ends = _line_crossings(snap)
@@ -60,9 +63,13 @@ def lap_flags(snap: LapSnapshot, driver: str | None = None) -> dict[int, list[st
             yellow.add(m.lap)
         if (d := _DELETED.search(msg)) and d.group(1) == driver:
             deleted.add(int(d.group(2)))
+    status = {r.lap: r.track_status.value for r in snap.history if r.driver == driver}
     flags: dict[int, list[str]] = {}
     for lap in sorted(mine):
         if lap < 2 or lap - 1 not in mine:
+            continue
+        if status.get(lap) in NEUTRAL:
+            flags[lap] = [f"{NEUTRAL[status[lap]]} (whole field slowed)"]
             continue
         start, end, why = mine[lap - 1], mine[lap], []
         # Cars ahead at the start of the lap on the same lap count, closest first.

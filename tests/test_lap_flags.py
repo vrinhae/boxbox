@@ -80,3 +80,13 @@ def test_a_cliff_is_worth_a_stop_early_but_not_near_the_flag():
     # 3 s/lap extra: 12 laps of it (36 s) beat a ~22 s stop; 3 laps (9 s) don't.
     assert best_plans(early, fit_pace(early), extra_s_per_lap=3.0)[0][1] != []
     assert best_plans(late, fit_pace(late), extra_s_per_lap=3.0)[0][1] == []
+
+
+def test_red_flag_laps_are_not_read_as_traffic():
+    """Monza 2026 lap 3 was red-flagged: the slow lap is the whole field, not NOR stuck behind COL
+    (stuck_now used to say 24 s/lap lost)."""
+    from data.state import get_state
+    from tools.traffic import stuck_now
+    snap = get_state("2026_monza", 3, "NOR")
+    assert lap_flags(snap)[3] == ["red flag (whole field slowed)"]
+    assert stuck_now(snap) is None

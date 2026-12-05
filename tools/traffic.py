@@ -147,10 +147,10 @@ def stuck_now(snap: LapSnapshot, model=None) -> dict | None:
     model = model or fit_pace(snap)
     recs = _records(snap)
     cur = me.compound.value if me.compound.value in DRY else "MEDIUM"
-    got = [recs[(me.driver, lap)].lap_time for lap in range(snap.lap - laps + 1, snap.lap + 1)
-           if (me.driver, lap) in recs and recs[(me.driver, lap)].lap_time]
-    clean = [model.lap_time(me.driver, cur, me.tyre_age - (snap.lap - lap), lap)
-             for lap in range(snap.lap - laps + 1, snap.lap + 1)]
+    used = [lap for lap in range(snap.lap - laps + 1, snap.lap + 1)
+            if (me.driver, lap) in recs and recs[(me.driver, lap)].is_accurate and recs[(me.driver, lap)].lap_time]
+    got = [recs[(me.driver, lap)].lap_time for lap in used]
+    clean = [model.lap_time(me.driver, cur, me.tyre_age - (snap.lap - lap), lap) for lap in used]
     loss = float(np.mean(got) - np.mean(clean)) if got else None
     return {"behind": car, "laps": laps,
             "losing_s_per_lap_vs_our_clean_pace": None if loss is None else round(loss, 2)}

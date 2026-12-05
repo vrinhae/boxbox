@@ -66,6 +66,10 @@ The agents' tools are in [tools/](tools/):
   `simulate`.
 - Code mode: `run_python`, which runs code in a bubblewrap sandbox with the lap-truncated data preloaded,
   plus a shared function library (`list_functions`, `save_function`).
+- The tyre model behind `simulate` and the optimiser starts from last year's race at the same track
+  ([tools/track_priors.json](tools/track_priors.json), built by `python -m tools.track_priors build`
+  from 2025 races) and moves to this race's own laps as they come in. Madrid is new, so it starts from
+  typical F1 values.
 
 Every LLM message, tool call and executed piece of code is logged as JSONL in `logs/`.
 

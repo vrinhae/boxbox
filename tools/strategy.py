@@ -5,10 +5,11 @@ This module fits the same formula,
 
     lap_time = base[driver] + offset[compound] + wear[compound] * tyre_age + fuel * laps_remaining
 
-on the clean laps in the snapshot only, pulled towards typical F1 values (PRIOR) where the race
-so far says little: early on, or for a compound nobody has run yet. Each parameter's prior is
-worth PRIOR_LAPS laps of data, so the fit moves from the prior to this race's numbers as laps
-come in. Pit loss is the median green-flag stop seen so far, else PRIOR["pit_loss"].
+on the clean laps in the snapshot only, pulled towards starting numbers where the race so far
+says little: early on, or for a compound nobody has run yet. The starting numbers are last year's
+race at this track (tools/track_priors.py) where we have it, else typical F1 values (PRIOR). Each
+is worth PRIOR_LAPS laps of data, so the fit moves to this race's numbers as laps come in. Pit
+loss is the median green-flag stop seen so far, else the starting number.
 
     simulate(snap, stops=[{"lap": 30, "compound": "HARD"}])      # the LLM tool
     best_plans(snap, fit_pace(snap))                             # every 0/1/2-stop plan, ranked (optimiser)
@@ -28,6 +29,7 @@ import numpy as np
 
 from data.schema import Compound, LapSnapshot, TrackStatus
 from tools.analysis import _typical_stints, pit_loss_seen, stint_pace
+from tools.track_priors import for_race as track_priors_for
 from tools.traffic import passing, rejoin, stuck_now
 
 DRY = ("SOFT", "MEDIUM", "HARD")
@@ -70,9 +72,11 @@ class PaceModel:
         return float(t) if np.ndim(t) == 0 else t
 
 
-def fit_pace(snap: LapSnapshot) -> PaceModel:
-    """Fit the lap-time model on the snapshot's clean laps, with priors."""
+def fit_pace(snap: LapSnapshot, track_priors: bool = True) -> PaceModel:
+    """Fit the lap-time model on the snapshot's clean laps, pulled towards the starting numbers:
+    last year's race at this track if we have it (track_priors), else the generic PRIOR."""
     total = snap.total_laps
+    start, start_from = track_priors_for(snap.race_id, PRIOR) if track_priors else (PRIOR, None)
     laps = [r for r in snap.history if r.is_accurate and r.lap_time is not None and r.compound.value in DRY]
     by_driver: dict[str, list[float]] = {}
     for r in laps:
@@ -104,7 +108,7 @@ def fit_pace(snap: LapSnapshot) -> PaceModel:
         if kind == "base":
             prior[i], weight[i] = med.get(key, 0.0), 1e-6       # tiny: only keeps the system solvable
             continue
-        prior[i] = PRIOR["fuel"] if kind == "fuel" else PRIOR[kind][key]
+        prior[i] = start["fuel"] if kind == "fuel" else start[kind][key]
         x2 = float(np.mean(X[:, i] ** 2)) if len(laps) and X[:, i].any() else 0.0
         weight[i] = PRIOR_LAPS * max(x2, typical_x2[kind])
     A = X.T @ X + np.diag(weight)
@@ -117,14 +121,16 @@ def fit_pace(snap: LapSnapshot) -> PaceModel:
     offset = {"MEDIUM": 0.0, "SOFT": float(theta[idx["offset:SOFT"]]), "HARD": float(theta[idx["offset:HARD"]])}
     wear = {c: max(float(theta[idx[f"wear:{c}"]]), 0.0) for c in DRY}   # tyres don't get faster with age
     fuel = float(np.clip(theta[idx["fuel"]], 0.0, 0.12))
+    where = f"last year's race here ({start_from})" if start_from else "typical F1 values"
     for c in DRY:
         if counts[c] < 10:
-            notes.append(f"{c}: {counts[c]} clean laps so far, mostly the prior")
+            notes.append(f"{c}: {counts[c]} clean laps so far, mostly from {where}")
 
     seen = pit_loss_seen(snap)
-    pit_loss = float(seen["median_loss_s"]) if seen.get("stops_seen", 0) >= 2 else PRIOR["pit_loss"]
+    pit_loss = float(seen["median_loss_s"]) if seen.get("stops_seen", 0) >= 2 else start["pit_loss"]
     if seen.get("stops_seen", 0) < 2:
-        notes.append(f"pit loss: fewer than 2 green-flag stops seen, assumed {PRIOR['pit_loss']:.0f} s")
+        notes.append(f"pit loss: fewer than 2 green-flag stops seen, assumed {start['pit_loss']:.0f} s "
+                     f"from {where}")
 
     n = len(laps)
     confidence = "high" if n >= 150 and min(counts["MEDIUM"], max(counts["SOFT"], counts["HARD"])) >= 30 \
