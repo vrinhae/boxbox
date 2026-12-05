@@ -67,8 +67,9 @@ STRATEGIST = (
     "number and tyres to fit) plus contingencies. Most races need one or two stops; a stop costs about "
     "22 s; a dry race must use two different compounds. Plan the fewest stops that meet that rule and get "
     "the tyres to the flag: every extra green-flag stop must win back more than its 22 s in tyre pace, and "
-    "stopping before the tyres are worn out only makes the next stint longer. A third stop usually pays "
-    "only when a safety car or VSC makes it cheap. A red flag stops the race and the teams change tyres "
+    "stopping before the tyres are worn out only makes the next stint longer. A stop under a safety car or VSC is "
+    "cheaper, not free (about 11-13 s): use one to take a stop you'd make anyway, sooner, but don't add a "
+    "stop for it on tyres less than about 10 laps old. A red flag stops the race and the teams change tyres "
     "for free: under a red flag, plan a stop for the next lap unless our tyres can already reach the flag "
     "and the two-compound rule is met. Before adding or bringing forward a stop, compare it "
     "with the plan that has one stop fewer. A plan made in the first laps is a guess: when a planned stop "
@@ -84,7 +85,8 @@ ENGINEER = (
     "You are the Race Engineer, in charge of the pit wall. The Strategist proposes Plan A; you check it "
     "against the specialists' reports and make the final call for this lap. If something doesn't add up, "
     "send it back with one specific question (you can do this at most twice). Box means pit at the end "
-    "of the next lap. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
+    "of the next lap. A stop under a safety car or VSC is cheaper, not free (about 11-13 s): don't box for "
+    "one on tyres less than about 10 laps old unless they're damaged or the plan needs that stop. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
     "and the two-compound rule is met. " + JSON_ONLY +
     ' Format: {"verdict": "accept"|"send_back", "question": "only when sending back", '
     '"action": "box"|"stay", "compound": "SOFT"|"MEDIUM"|"HARD" (only when boxing), "reason": "one sentence"}'
