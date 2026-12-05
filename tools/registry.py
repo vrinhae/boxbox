@@ -54,9 +54,11 @@ TOOL_SPECS += [
         "function": {
             "name": "stint_pace",
             "description": (
-                "Tyre wear on a driver's current stint from clean laps so far: seconds lost per lap of tyre "
+                "Tyre wear on a driver's current stint from clean-air laps so far: seconds lost per lap of tyre "
                 "age (fuel-corrected), its standard error and confidence, lap-time noise, and whether the "
-                "last 3 laps fall off the trend (a cliff)."
+                "recent clean-air laps fall off the trend of the laps before them (a cliff; null if too few to tell). Recent laps "
+                "slowed by something other than the tyres (dirty air behind a car, a battle, blue flags, a "
+                "yellow, a lap deleted for track limits) are listed with the reason."
             ),
             "parameters": {
                 "type": "object",

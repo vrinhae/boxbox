@@ -35,6 +35,7 @@ from agents.briefing import DRY, briefing
 from data.schema import LapSnapshot, TrackStatus
 from eval.decision import Decision
 from tools.jsonl_log import log_event
+from tools.analysis import lap_flags
 
 HEARTBEAT = 5          # laps between routine check-ins
 STOP_WARNING = 2       # laps before a planned stop to confirm it
@@ -51,6 +52,11 @@ TELEMETRY = (
     "You are the Telemetry Analyst on an F1 pit wall. Estimate how fast our tyres are wearing, how "
     "sure you are, and whether they are falling off a cliff. <<TOOLS>> "
     "Be honest about confidence: few laps or noisy times mean low confidence. "
+    "stint_pace lists recent laps slowed by something other than the tyres (dirty air, a battle, blue "
+    "flags, a yellow) and checks for a cliff on clean-air laps only: those slow laps are not the tyres, "
+    "and cliff null means it can't tell yet. A cliff is clean-air pace falling away; "
+    "a slow clean-air lap with no listed reason can be the tyres, damage or a mistake, so check whether "
+    "the pace comes back before calling it a cliff. "
     "If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. " + JSON_ONLY +
     ' Format: {"wear_s_per_lap": number, "confidence": "low"|"medium"|"high", "cliff": true|false, '
     '"laps_left_on_set": integer estimate before the set is worth changing, "summary": "one sentence"}'
@@ -260,8 +266,10 @@ class MultiAgent:
 
     @staticmethod
     def _pace_drop(snap: LapSnapshot) -> str | None:
+        """Our last lap well off our recent pace, with no other reason for it (lap_flags: dirty air,
+        a battle, blue flags, a yellow): a slow lap in traffic says nothing new about the tyres."""
         clean = [r.lap_time for r in snap.laps_for(snap.ego_driver) if r.is_accurate and r.lap_time]
-        if len(clean) >= 6 and clean[-1] > sorted(clean[-6:-1])[2] + PACE_DROP_S:
+        if len(clean) >= 6 and clean[-1] > sorted(clean[-6:-1])[2] + PACE_DROP_S and snap.lap not in lap_flags(snap):
             return f"pace drop: last lap {clean[-1] - sorted(clean[-6:-1])[2]:.1f} s off our recent pace"
         return None
 
