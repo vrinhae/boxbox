@@ -125,15 +125,19 @@ streamlit run viz/app.py                   # reads logs/
 streamlit run viz/app.py -- --logs DIR     # another log directory
 ```
 
-Pick a race, driver and system, then scrub through the laps. For each lap it shows:
-- the race order
-- what triggered the agents
-- each agent's reply and tool calls
-- the Plan A in force and the call
-- the strategy against the real one
-- the gaps to the cars around us
+Pick a race, a driver and who makes the pit calls in the sidebar, then press Play or scrub through the laps.
+The **Replay** tab is written for people who don't follow F1 strategy:
+- a one-line summary of the result against the compared run (by default the real team)
+- key moments to jump to: pit calls, plan changes, safety cars and red flags
+- the race order, with tyres and stops
+- the pit wall: the call (BOX or STAY OUT), why the agents were called, each agent's reply in plain English,
+  and the plan with its backups
+- the tyre strategy against the compared run and the cars nearby, and the gaps to the cars around us
+- a reading guide and a glossary
 
-A compare tab puts two runs side by side. The viewer reads logs only and makes no LLM calls.
+The **Technical details** tab shows the raw replies, every tool call with its inputs and results, and the
+compare charts. The viewer reads logs only and makes no LLM calls. The page is `viz/viewer.html`, filled by
+`viz/page.py`; the design started from `docs/viewer-mockup.html`.
 
 ## Data
 

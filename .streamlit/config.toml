@@ -3,3 +3,13 @@ gatherUsageStats = false
 
 [server]
 headless = true
+
+[theme]
+base = "dark"
+primaryColor = "#e10600"
+backgroundColor = "#0e1015"
+secondaryBackgroundColor = "#171a21"
+textColor = "#e8eaed"
+
+[client]
+toolbarMode = "minimal"
