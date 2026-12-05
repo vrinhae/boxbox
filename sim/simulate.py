@@ -12,7 +12,10 @@ the driver's real pace that day, traffic, mistakes, how the restart really went.
 VSC or red flag the tyre term is left out (pace is set by the field, not the tyres). Where the
 ego is no longer where it really was on track (a different set of cars ahead as the lap starts),
 neutralised laps fall back to the follow-the-car-ahead model below; green laps keep the real
-lap. Laps with no real lap (a lapped car's missing last lap, a tyre the model can't price) use
+lap, less the traffic in it: on a real lap spent behind a car (within REAL_TRAFFIC_GAP of it at the
+start or the end), passing one, or with one close behind (within REAL_DEFEND_GAP at both ends),
+the time it ran slower than the driver's own clean laps around it is removed, since the ego isn't in that
+traffic; the cars it does meet cost time through the traffic model below. Laps with no real lap (a lapped car's missing last lap, a tyre the model can't price) use
 the model, with LAP_NOISE. real_laps=False is the old simulator: every ego lap from the model.
 
 Every other car replays its real laps, with two exceptions:
@@ -82,6 +85,9 @@ SEVERITY = {"RED": 4, "SC": 3, "VSC": 2, "YELLOW": 1, "GREEN": 0}
 
 EPS = 1e-6             # s: float tolerance when the ego's lap is exactly its real one
 LAP_NOISE = 0.3        # s: sd of the ego's lap-to-lap variation on green laps (real laps jump around too)
+REAL_TRAFFIC_GAP = 1.5  # s: a real lap starting this close behind a car (and ending behind it) was in its air
+REAL_DEFEND_GAP = 1.0   # s: a real lap with a car this close behind at both ends was spent defending
+REAL_CLEAN_WINDOW = 5   # laps: the driver's clean pace around a traffic lap, from its clean laps this close
 
 COVER_GAP = 3.0        # s: rivals this close ahead consider covering an ego stop
 COVER_WINDOW = 8       # laps: only if their own next stop is at most this far off
@@ -186,6 +192,8 @@ class RaceSim:
         self.e_age = mine["tyre_age"].to_numpy(float, copy=True)
         self.e_status = np.array([s if isinstance(s, str) else "GREEN" for s in mine["track_status"]], object)
         self.e_part = self._real_parts(mine["stint"].to_numpy(float))
+        self.e_stint = mine["stint"].to_numpy(float, copy=True)
+        self.e_traffic = self._real_traffic() if real_laps else np.zeros(self.total)
 
         first = laps[(laps["driver"] == driver) & (laps["lap"] == 1)].iloc[0]
         self.lap = 1
@@ -237,6 +245,8 @@ class RaceSim:
         self.age += 1
         neutral = status in NEUTRAL or lap in self.slow
         real = self._from_real(lap, neutral) if self.real_laps else None
+        if real is not None and not like and not neutral:
+            real -= self.e_traffic[lap - 1]   # the real traffic isn't where the ego is now
         if real is not None and (like or not neutral):
             t = real
         elif neutral:   # without traffic the ego is alone on track: just the field's pace
@@ -302,6 +312,37 @@ class RaceSim:
                 part[i + 1] += m.pit_loss * NEUTRAL_PIT_FACTOR.get(self.e_status[i + 1], 1.0) * (1 - m.pit_in_share)
             part[i + 1] += served.get(lap, 0.0)
         return part
+
+    def _real_traffic(self) -> np.ndarray:
+        """Per real green lap, seconds the real car lost to traffic: on a lap spent behind a car on
+        the same lap and within REAL_TRAFFIC_GAP of it at the start or the end, passing a car that
+        started within that gap ahead, or with a car within REAL_DEFEND_GAP behind at both ends,
+        the time over the driver's own clean pace then (the median of its traffic-free green laps
+        within REAL_CLEAN_WINDOW laps on the same tyres), 0 if none. On the cars' real lap ends."""
+        n = self.total
+        usable = np.zeros(n, bool)
+        busy = np.zeros(n, bool)
+        for lap in range(2, n + 1):
+            i, j = lap - 1, lap - 2
+            if (np.isnan(self.e_end[j]) or np.isnan(self.e_end[i]) or self.e_status[i] != "GREEN"
+                    or lap in self.slow or self.e_part[i] or self.e_part[j]):
+                continue
+            usable[i] = True
+            before = self.e_end[j] - self.r_end_real[j]        # > 0: that car started the lap ahead
+            after = self.e_end[i] - self.r_end_real[i]
+            ok = ~np.isnan(before) & ~np.isnan(after)
+            # behind the same car all lap and within the gap at the start or the end (stuck or closing in)
+            behind = ok & (before > 0) & (after > 0) & (np.minimum(before, after) <= REAL_TRAFFIC_GAP)
+            passing = ok & (before > 0) & (before <= REAL_TRAFFIC_GAP) & (after < 0)
+            defend = ok & (before < 0) & (before >= -REAL_DEFEND_GAP) & (after < 0) & (after >= -REAL_DEFEND_GAP)
+            busy[i] = bool(behind.any() or passing.any() or defend.any())
+        out = np.zeros(n)
+        for i in np.flatnonzero(busy):
+            near = [k for k in range(max(0, i - REAL_CLEAN_WINDOW), min(n, i + REAL_CLEAN_WINDOW + 1))
+                    if usable[k] and not busy[k] and self.e_stint[k] == self.e_stint[i]]
+            if len(near) >= 3:
+                out[i] = max(0.0, float(self.e_time[i] - np.median(self.e_time[near])))
+        return out
 
     def _from_real(self, lap: int, neutral: bool) -> float | None:
         """This lap's time from the ego's real lap, before our strategy's pit loss and penalty.

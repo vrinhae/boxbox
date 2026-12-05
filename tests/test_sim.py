@@ -543,3 +543,32 @@ def test_missing_real_laps_fall_back_to_the_model():
                         lap_noise=0.0).laps.set_index("lap")
     assert res.loc[:30, "from_real"].all() and not res.loc[31:, "from_real"].any()
     assert res.loc[35, "lap_time"] == pytest.approx(m.lap_time("AAA", "HARD", 35 - 18, 35))
+
+
+
+def test_real_traffic_stays_with_the_real_position(monkeypatch):
+    """Marina Bay 2026: HAD really closed on, passed and held off OCO on laps 45-47 (1.4-2.5 s
+    slower than his clean laps around them). Replaying the real strategy keeps those laps exactly;
+    stopping six laps earlier puts our HAD clear of OCO by then, so laps 45-46 lose the real
+    traffic (on 47 our HAD has the same cars ahead as the real one, so its real lap stands)."""
+    import numpy as np
+
+    from data.loader import read_race
+    from sim.model import fit_race_model
+    from sim.simulate import RaceSim, Stint, real_strategy, simulate_laps
+    laps, rc, meta = read_race("2026_marina_bay")
+    m = fit_race_model(laps, meta, rc)
+    sim = RaceSim(m, laps, "HAD", reactive_rivals=False)
+    assert all(sim.e_traffic[lap - 1] > 1.0 for lap in (45, 46, 47))
+    assert sim.e_traffic[41] == 0.0                       # lap 42: clean air
+
+    real = simulate_laps(m, laps, "HAD", real_strategy(laps, "HAD"), reactive_rivals=False).laps.set_index("lap")
+    mine = laps[laps.driver == "HAD"].set_index("lap")
+    assert np.allclose(real.loc[45:47, "lap_time"], mine.loc[45:47, "lap_time"])
+
+    early = [Stint("MEDIUM", 27), Stint("SOFT", m.total_laps)]
+    with_fix = simulate_laps(m, laps, "HAD", early, reactive_rivals=False).laps.set_index("lap")
+    monkeypatch.setattr(RaceSim, "_real_traffic", lambda self: np.zeros(self.total))
+    without = simulate_laps(m, laps, "HAD", early, reactive_rivals=False).laps.set_index("lap")
+    saved = without.loc[45:46, "lap_time"] - with_fix.loc[45:46, "lap_time"]
+    assert (saved > 1.0).all()                            # laps 45-46: behind/passing OCO, not us
