@@ -194,8 +194,9 @@ const badge = c => `<span class="tyre ${esc(c)}" title="${esc(TYRE[c] || c)}">${
 
 let run = "a", lap = 1, timer = null;
 const R = () => D[run];
-const lapRow = (r, l) => r.laps.find(x => x.lap === l) || r.laps[r.laps.length - 1];
-const statusAt = l => (lapRow(D.a, l) || {}).status || "GREEN";
+const lapRow = (r, l) => r.laps.find(x => x.lap === l) || (l > r.laps[r.laps.length - 1].lap ? null : r.laps[r.laps.length - 1]);
+const lastLap = r => r.laps[r.laps.length - 1].lap;
+const noInfo = r => `<p class="idle"><b>No info available.</b> ${esc(EGO)} retired on lap ${r.result.retired} in the real race, so the replay stops there. You can still scroll back.</p>`;
 
 // ---------- header ----------
 $("title").textContent = `${D.race} · ${EGO}`;
@@ -207,9 +208,10 @@ $("lap").max = LAPS;
 $("gapstitle").textContent = `${EGO}'s gaps`;
 {
   const a = D.a.result, b = D.b && D.b.result;
-  let h = `<span>${esc(D.a.name)}: <b>P${a.pos ?? "?"}</b></span>`;
+  const fin = r => r.retired ? `DNF lap ${r.retired}` : `P${r.pos ?? "?"}`;
+  let h = `<span>${esc(D.a.name)}: <b>${fin(a)}</b></span>`;
   if (b) {
-    h += `<span>${esc(D.b.name)}: <b>P${b.pos ?? "?"}</b></span>`;
+    h += `<span>${esc(D.b.name)}: <b>${fin(b)}</b></span>`;
     if (a.time && b.time && a.laps === b.laps) {
       const dt = b.time - a.time;
       h += `<span>Race time: <b>${Math.abs(dt) < 0.05 ? "same" : f1(Math.abs(dt)) + " s " + (dt > 0 ? "faster" : "slower")}</b></span>`;
@@ -228,6 +230,7 @@ function moments(r) {
   }
   r.plans.forEach((p, i) => out.push({ lap: p.lap, cls: "plan", text: i === 0 ? "Plan made" : "Plan changed" }));
   for (const [l, e] of Object.entries(r.events)) if (e.call && e.call.box) out.push({ lap: +l, cls: "box", text: `Pit call → ${e.call.tyre}` });
+  if (r.result.retired) out.push({ lap: r.result.retired, cls: "flag", text: `${EGO} retires` });
   return out.sort((x, y) => x.lap - y.lap);
 }
 function renderMoments() {
@@ -240,6 +243,11 @@ function renderMoments() {
 // ---------- race order ----------
 function renderOrder() {
   const row = lapRow(R(), lap);
+  if (!row) {
+    $("order").innerHTML = `<tr><td colspan="6">${noInfo(R())}</td></tr>`;
+    $("status").textContent = "Retired"; $("status").className = "status RED";
+    return;
+  }
   $("order").innerHTML = row.order.map(r => `
     <tr class="${r.d === EGO ? "ego" : ""}${r.out ? " out" : ""}">
       <td>${r.out ? "–" : (r.p ?? "")}</td>
@@ -258,7 +266,12 @@ function renderOrder() {
 function planAt(r, l) { let p = null; for (const x of r.plans) if (x.lap <= l) p = x; return p; }
 function renderAgents() {
   const r = R(), e = r.events[lap], box = $("agentpanel");
-  $("calls").textContent = r.ai ? `${r.calls[lap] ?? 0} AI messages so far` : "no AI";
+  $("calls").textContent = r.ai ? `${r.calls[Math.min(lap, lastLap(r))] ?? 0} AI messages so far` : "no AI";
+  if (lap > lastLap(r)) { box.innerHTML = noInfo(r); return; }
+  if (r.result.retired && lap === lastLap(r)) {
+    box.innerHTML = `<div class="call box"><span class="big">RETIRED</span><span>${esc(EGO)} retired at the end of this lap in the real race. The replay stops here.</span></div>`;
+    return;
+  }
   let h = "";
   const call = e && e.call;
   if (call) h += `<div class="call ${call.box ? "box" : "stay"}"><span class="big">${call.box ? "BOX, BOX" : "STAY OUT"}</span><span>${esc(call.text)}</span></div>`;
@@ -318,10 +331,11 @@ function statusBands(svg, x, y1, y2) {
 
 function renderTimeline() {
   const a = D.a, b = D.b;
-  const fin = (lapRow(a, LAPS).order.find(r => r.d === EGO) || {}).p || 1;
-  const near = lapRow(a, LAPS).order.filter(r => r.d !== EGO && !r.out && r.p && Math.abs(r.p - fin) <= 3).map(r => r.d);
-  const rows = [{ label: `${EGO} · ${a.name}`, stints: a.stints[EGO] || [], ego: true }];
-  if (b) rows.push({ label: `${EGO} · ${b.name}`, stints: b.stints[EGO] || [], ego: true });
+  const endRow = lapRow(a, Math.min(LAPS, lastLap(a)));
+  const fin = (endRow.order.find(r => r.d === EGO) || {}).p || 1;
+  const near = endRow.order.filter(r => r.d !== EGO && !r.out && r.p && Math.abs(r.p - fin) <= 3).map(r => r.d);
+  const rows = [{ label: `${EGO} · ${a.name}`, stints: a.stints[EGO] || [], ego: true, dnf: !!a.result.retired }];
+  if (b) rows.push({ label: `${EGO} · ${b.name}`, stints: b.stints[EGO] || [], ego: true, dnf: !!b.result.retired });
   near.forEach(d => rows.push({ label: d, stints: a.stints[d] || [] }));
   const W = 1000, L = 170, Rr = 12, rowH = 26, top = 8, H = top + rows.length * rowH + 26;
   const x = l => L + (l - 1) / Math.max(1, LAPS - 1) * (W - L - Rr);
@@ -334,6 +348,10 @@ function renderTimeline() {
   rows.forEach((r, k) => {
     const y = top + k * rowH;
     svg.append(el("text", { x: 0, y: y + 17, class: "rowlab" + (r.ego ? " ego" : "") }, r.label));
+    if (r.dnf && r.stints.length) {
+      const e = r.stints[r.stints.length - 1][1];
+      svg.append(el("text", { x: x(e) + 6, y: y + 17, style: "fill:var(--red);font-weight:600" }, "DNF"));
+    }
     r.stints.forEach(([s, e, c]) => {
       svg.append(el("rect", { x: x(s) - 3, y: y + 5, width: Math.max(3, x(e) - x(s) + 4), height: 15, rx: 3,
         fill: FILL[c] || FILL.UNKNOWN, stroke: "var(--bg)", "stroke-width": 1 }));

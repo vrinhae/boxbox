@@ -37,7 +37,10 @@ class RunInfo:
     @property
     def label(self) -> str:
         r = self.result
-        tail = f"P{r['position']}, stops {r['stops']}" if r else "unfinished"
+        if r and r.get("retired_on_lap"):
+            tail = f"retired lap {r['retired_on_lap']}, stops {r['stops']}"
+        else:
+            tail = f"P{r['position']}, stops {r['stops']}" if r else "unfinished"
         return f"{self.system}" + (f" (seed {self.seed})" if self.seed else "") + f": {tail}"
 
 

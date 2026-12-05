@@ -211,7 +211,8 @@ def run_data(run: Run, key: str) -> dict:
         "about": system_about(run.info.system), "ai": _base(run.info.system) in AI_SYSTEMS,
         "seed": run.info.seed,
         "result": {"pos": r.get("position"), "time": r.get("race_time"), "laps": r.get("laps"),
-                   "stops": list(r.get("stops") or run.pit_laps())},
+                   "stops": list(r.get("stops") or run.pit_laps()), "retired": r.get("retired_on_lap"),
+                   "last_pos": (run.ego_row(max(run.laps)) or {}).get("position")},
         "laps": _orders(run),
         "gaps": [{"lap": g["lap"], "ahead": g["gap_ahead"], "behind": g["gap_behind"], "a": g["ahead"],
                   "b": g["behind"], "pos": g["position"]} for g in run.gaps()],
@@ -223,6 +224,12 @@ def run_data(run: Run, key: str) -> dict:
 def story(a: dict, b: dict | None, driver: str) -> str:
     """The run in one or two sentences, for someone who doesn't follow F1 strategy."""
     ra = a["result"]
+    if ra.get("retired"):
+        n = len(ra["stops"])
+        return (f"In the real race {driver} retired on lap {ra['retired']}, so the replay stops there. Up to then, "
+                f"with {a['name']} making the pit calls, {driver} was running P{ra['last_pos']} after "
+                f"{n} stop{'s' if n != 1 else ''}" + (f" (lap{'s' if n > 1 else ''} {_join([str(s) for s in ra['stops']])})"
+                                                     if n else "") + ".")
     if not ra.get("pos"):
         return "This run didn't finish, so there's no result to show."
     stops = lambda r: (f"{len(r['stops'])} stop{'s' if len(r['stops']) != 1 else ''}"
@@ -246,7 +253,8 @@ def story(a: dict, b: dict | None, driver: str) -> str:
 def page_data(run: Run, ref: Run | None) -> dict:
     a = run_data(run, "a")
     b = run_data(ref, "b") if ref else None
-    return {"race": race_name(run.info.race_id), "driver": run.ego, "total": max(run.laps),
+    total = (run.info.result or {}).get("total_laps") or max(run.laps)
+    return {"race": race_name(run.info.race_id), "driver": run.ego, "total": total,
             "a": a, "b": b, "story": story(a, b, run.ego), "roles": ROLES}
 
 

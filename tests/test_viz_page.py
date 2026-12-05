@@ -47,3 +47,18 @@ def test_logged_text_cannot_close_the_script(tmp_path):
     run = load_run(_write(tmp_path))
     run.events[1][1]["reason"] = "</script><b>hi</b>"
     assert "</script><b>" not in render_page(page_data(run, None))
+
+
+def test_retired_run_says_so_and_keeps_the_full_race_length(tmp_path):
+    path = _write(tmp_path)
+    lines = path.read_text().splitlines()
+    final = json.loads(lines[-2])
+    final["result"] = {"position": None, "race_time": None, "laps": 4, "retired_on_lap": 4, "total_laps": 50,
+                       "stops": [3]}
+    lines[-2] = json.dumps(final)
+    path.write_text("\n".join(lines))
+    run = load_run(path)
+    assert run.info.label.endswith("retired lap 4, stops [3]")
+    data = page_data(run, None)
+    assert data["total"] == 50 and data["a"]["result"]["retired"] == 4
+    assert data["story"].startswith("In the real race LEC retired on lap 4, so the replay stops there.")
