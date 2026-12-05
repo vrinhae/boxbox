@@ -68,3 +68,15 @@ def test_a_slow_lap_in_traffic_doesnt_trigger_the_agents():
     # ...but stuck 0.8 s behind AHD, which was just as slow on that lap: dirty air, not the tyres.
     times = {"EGO": ego, "AHD": [ego[0] - 0.8] + ego[1:8] + [91.9]}
     assert MultiAgent._pace_drop(snapshot(times)) is None
+
+
+def test_a_cliff_is_worth_a_stop_early_but_not_near_the_flag():
+    # Synthetic 40-lap race: AAA has run MEDIUM then HARD, so no stop is needed for the rule.
+    from tests.test_strategy import synthetic_snapshot
+    from tools.strategy import best_plans, fit_pace
+    early, late = synthetic_snapshot(28), synthetic_snapshot(37)
+    for snap in (early, late):
+        assert best_plans(snap, fit_pace(snap))[0][1] == []              # no cliff: no stop
+    # 3 s/lap extra: 12 laps of it (36 s) beat a ~22 s stop; 3 laps (9 s) don't.
+    assert best_plans(early, fit_pace(early), extra_s_per_lap=3.0)[0][1] != []
+    assert best_plans(late, fit_pace(late), extra_s_per_lap=3.0)[0][1] == []

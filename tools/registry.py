@@ -139,7 +139,9 @@ TOOL_SPECS += [
             "description": (
                 "Search every legal plan with up to two more stops in the same lap-time model as simulate, and "
                 "return the fastest plan for each tyre sequence, fastest first, with how much slower each is than "
-                "the best. Knows that a stop under a safety car or VSC is cheaper and under a red flag is free. "
+                "the best. Knows that a stop under a safety car or VSC is cheaper and under a red flag is free, and "
+                "includes a tyre cliff stint_pace sees in clean air (its extra loss on every lap still run on "
+                "these tyres), so it says whether stopping for the cliff beats riding it out. "
                 "Doesn't model rivals, undercuts, traffic or future safety cars: check those with simulate."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},

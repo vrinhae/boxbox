@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from data.schema import Compound, LapSnapshot, TrackStatus
-from tools.analysis import _typical_stints, pit_loss_seen
+from tools.analysis import _typical_stints, pit_loss_seen, stint_pace
 
 DRY = ("SOFT", "MEDIUM", "HARD")
 PRIOR = {
@@ -238,9 +238,12 @@ def simulate(snap: LapSnapshot, stops: list | None = None, rival_assumptions: di
 
 
 def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: int = 2,
-               compounds: set[str] | None = None, top: int = 5) -> list[tuple[float, list[tuple[int, str]]]]:
+               compounds: set[str] | None = None, top: int = 5,
+               extra_s_per_lap: float = 0.0) -> list[tuple[float, list[tuple[int, str]]]]:
     """Every legal plan with up to max_stops (<= 2) stops, ranked by predicted time to the flag (fastest
-    first). compounds: tyres we may fit (default: dry compounds anyone has run so far)."""
+    first). compounds: tyres we may fit (default: dry compounds anyone has run so far).
+    extra_s_per_lap: time the current tyres lose per lap on top of the model's wear (a cliff seen in
+    clean air), charged on every lap still run on them."""
     model = model or fit_pace(snap)
     me, n, total = snap.ego, snap.lap, snap.total_laps
     cur = me.compound.value if me.compound.value in DRY else "MEDIUM"
@@ -250,6 +253,7 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
     cost = lambda lap: model.pit_loss * np.where(lap == n + 1, factor, 1.0)  # noqa: E731
     st = lambda c, a, b, age: model.stint_time(me.driver, c, a, b, age)    # noqa: E731
     a0 = me.tyre_age + 1
+    on_current = lambda last: st(cur, n + 1, last, a0) + extra_s_per_lap * (last - n)  # noqa: E731
     found: list[tuple[float, list[tuple[int, str]]]] = []
 
     def keep(times, plans):
@@ -257,13 +261,13 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
             found.append((float(times[i]), plans(i)))
 
     if not _needs_two(snap, used):
-        found.append((st(cur, n + 1, total, a0), []))
+        found.append((on_current(total), []))
     laps = np.arange(n + 1, total)
     if max_stops >= 1 and len(laps):
         for c1 in allowed:
             if _needs_two(snap, used | {c1}):
                 continue
-            t = st(cur, n + 1, laps, a0) + st(c1, laps + 1, total, 1) + cost(laps)
+            t = on_current(laps) + st(c1, laps + 1, total, 1) + cost(laps)
             keep(t, lambda i, c1=c1: [(int(laps[i]), c1)])
     if max_stops >= 2 and len(laps) > 1:
         l1, l2 = np.meshgrid(laps, laps, indexing="ij")
@@ -272,7 +276,7 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
         for c1, c2 in itertools.product(allowed, repeat=2):
             if _needs_two(snap, used | {c1, c2}):
                 continue
-            t = st(cur, n + 1, l1, a0) + st(c1, l1 + 1, l2, 1) + st(c2, l2 + 1, total, 1) + cost(l1) + cost(l2)
+            t = on_current(l1) + st(c1, l1 + 1, l2, 1) + st(c2, l2 + 1, total, 1) + cost(l1) + cost(l2)
             keep(t, lambda i, c1=c1, c2=c2: [(int(l1[i]), c1), (int(l2[i]), c2)])
     found.sort(key=lambda r: r[0])
     return found[:top]
@@ -280,10 +284,14 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
 
 def plan_search(snap: LapSnapshot, max_stops: int = 2) -> dict:
     """The optimiser as a tool: the fastest plan for each tyre sequence (up to max_stops more stops),
-    fastest first, so the Strategist starts from a full search instead of a few hand-picked plans."""
+    fastest first, so the Strategist starts from a full search instead of a few hand-picked plans.
+    A tyre cliff stint_pace sees in clean air is included: its extra loss per lap is charged on every
+    lap still run on these tyres, so whether to stop for it or ride it out is in the answer."""
     model = fit_pace(snap)
+    pace = stint_pace(snap)
+    cliff = max(0.0, float(pace.get("recent_clean_air_vs_trend_s") or 0.0)) if pace.get("cliff") is True else 0.0
     best: dict[tuple, tuple[float, list]] = {}
-    for t, plan in best_plans(snap, model, max_stops=min(2, max_stops), top=60):
+    for t, plan in best_plans(snap, model, max_stops=min(2, max_stops), top=60, extra_s_per_lap=cliff):
         key = tuple(c for _, c in plan)
         if key not in best or t < best[key][0]:
             best[key] = (t, plan)
@@ -299,6 +307,7 @@ def plan_search(snap: LapSnapshot, max_stops: int = 2) -> dict:
                  "Stops on the coming lap cost less under a safety car or VSC." if snap.track_status.value in ("SC", "VSC")
                  else "") or None,
         "model": {"confidence": model.confidence, "clean_laps": model.clean_laps},
+        "tyre_cliff_included_s_per_lap": round(cliff, 2) if cliff else None,
         "not_modelled": "rivals and undercuts, traffic, future safety cars: check those with simulate and the "
                         "Rival Modeler's report",
     }

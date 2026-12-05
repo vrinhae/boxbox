@@ -93,7 +93,9 @@ ENGINEER = (
     "send it back with one specific question (you can do this at most twice). Box means pit at the end "
     "of the next lap. A stop under a safety car or VSC is cheaper, not free (about 11-13 s): don't box for "
     "one on tyres less than about 10 laps old unless they're damaged or the plan needs that stop. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
-    "and the two-compound rule is met. " + JSON_ONLY +
+    "and the two-compound rule is met. A tyre cliff is a reason to look again, not to box: near the "
+    "flag or on a small loss it's faster to ride it out. plan_search already includes the cliff's loss, so "
+    "box for one only if the Strategist's plan, checked against plan_search, has the stop. " + JSON_ONLY +
     ' Format: {"verdict": "accept"|"send_back", "question": "only when sending back", '
     '"action": "box"|"stay", "compound": "SOFT"|"MEDIUM"|"HARD" (only when boxing), "reason": "one sentence"}'
 )
