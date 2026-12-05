@@ -1,0 +1,514 @@
+<title>PitWall Presentation Deck</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* VOICE work: a 13-slide class presentation for classmates and graders
+   IDEA the F1 pit-wall timing screen, same language as the replay viewer; slide titles count laps
+   PICTURE one graphic per slide: tyre sawtooth, replay loop, agent route, plan card, radio log, timing tower, ablation bars, VSC timeline
+   COLOUR night #0e1116, steel blue #4aa3c7 = our system, tyre red/yellow/white only for tyres, orange = box/cost, green = good call
+   TYPE Barlow Condensed headings + IBM Plex Sans text, JetBrains Mono for figures
+   LAYOUT 16:9 slides in a snap deck, one per screen, container units so it scales to a phone; Present = fullscreen */
+:root{color-scheme:dark;--bg:#0b0d11;--slide:#0e1116;--panel:#161a21;--line:#272d37;--ink:#e6e9ef;--muted:#8b94a4;--us:#4aa3c7;--box:#ff8a3d;--soft:#ff3b30;--med:#ffd23f;--hard:#e9ecf1;--good:#4cc27e;--sc:#ffd23f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:20px 36px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto;display:grid;gap:12px}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:10px 24px}
+h1{font:700 clamp(26px,3.6vw,38px)/1.05 "Barlow Condensed",sans-serif;margin:0}
+.note{color:var(--muted);font-size:14px;margin:4px 0 0;max-width:72ch}
+.nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.nav button{font:600 15px "Barlow Condensed",sans-serif;letter-spacing:.04em;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px 14px;min-height:44px;cursor:pointer}
+.nav button:hover{border-color:var(--us)}
+.nav button:focus-visible{outline:2px solid var(--us);outline-offset:2px}
+#count{font:600 15px "Barlow Condensed",sans-serif;color:var(--muted);min-width:7ch;text-align:center}
+.deck{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;border-radius:10px;background:var(--bg)}
+.deck:fullscreen{gap:0;align-items:center;border-radius:0}
+.deck:fullscreen .slide{border:0;border-radius:0;flex-basis:100vw;max-height:100vh}
+.slide{flex:0 0 100%;scroll-snap-align:start;aspect-ratio:16/9;container-type:inline-size;background:var(--slide);border:1px solid var(--line);border-radius:10px;overflow:hidden;position:relative}
+.s{position:absolute;inset:0;padding:4.2cqw 5cqw 5.4cqw;display:grid;gap:1.8cqw;grid-template-rows:auto auto 1fr}
+.lap{position:absolute;top:3cqw;right:4cqw;font:600 1.5cqw "Barlow Condensed",sans-serif;letter-spacing:.06em;color:var(--muted)}
+.lap b{color:var(--ink)}
+.h{font:700 4cqw/1.02 "Barlow Condensed",sans-serif;letter-spacing:-.01em;margin:0;max-width:82%}
+.sub{font-size:1.7cqw;color:var(--muted);margin:0;max-width:64ch;line-height:1.4}
+.us{color:var(--us)}.or{color:var(--box)}.gd{color:var(--good)}
+.foot{position:absolute;left:5cqw;right:5cqw;bottom:2.4cqw;font-size:1.2cqw;color:var(--muted)}
+.mono{font-family:"JetBrains Mono",monospace}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:1cqw;padding:1.4cqw 1.6cqw}
+.lbl{font:600 1.25cqw "Barlow Condensed",sans-serif;letter-spacing:.07em;color:var(--muted)}
+.cols{display:grid;gap:2.4cqw;align-self:center}
+.fig{position:relative;min-height:0}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:"JetBrains Mono",monospace;fill:var(--muted)}
+/* title */
+.title{font:700 13cqw/.88 "Barlow Condensed",sans-serif;letter-spacing:-.02em;margin:0}
+.row{display:grid;grid-template-columns:15cqw 1fr;align-items:center;gap:1.5cqw;font:600 1.7cqw "Barlow Condensed",sans-serif}
+.bar{display:flex;gap:.5cqw;height:3cqw}
+.bar i{display:block;border-radius:.5cqw;font:700 1.3cqw/3cqw "JetBrains Mono",monospace;font-style:normal;color:#0e1116;padding-left:.8cqw}
+.S{background:var(--soft)}.M{background:var(--med)}.H{background:var(--hard)}
+/* facts */
+.facts{display:grid;gap:1.2cqw}
+.fact{display:grid;grid-template-columns:9cqw 1fr;gap:1.4cqw;align-items:baseline}
+.fact b{font:700 3cqw/1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.fact span{font-size:1.55cqw;line-height:1.35}
+/* loop */
+.loop{display:grid;grid-template-columns:repeat(4,1fr);gap:1.4cqw;align-self:center;position:relative}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:1cqw;padding:1.4cqw;display:grid;gap:.6cqw;align-content:start}
+.step .n{font:700 1.3cqw "JetBrains Mono",monospace;color:var(--muted)}
+.step b{font:700 2.2cqw/1.05 "Barlow Condensed",sans-serif}
+.step span{font-size:1.35cqw;color:var(--muted);line-height:1.35}
+.step.key{border-color:var(--us)}.step.key b{color:var(--us)}
+.ret{grid-column:1/-1;border:1px dashed var(--line);border-top:0;height:2.4cqw;border-radius:0 0 1cqw 1cqw;margin:0 6cqw;position:relative}
+.ret span{position:absolute;left:50%;bottom:-1cqw;transform:translateX(-50%);background:var(--slide);padding:0 1cqw;font-size:1.25cqw;color:var(--muted);white-space:nowrap}
+/* flow */
+.flow{display:grid;grid-template-columns:1fr auto 1.25fr auto 1.1fr auto 1fr;align-items:center;gap:1.2cqw;align-self:center}
+.node{background:var(--panel);border:1px solid var(--line);border-radius:1cqw;padding:1.3cqw 1.5cqw;display:grid;gap:.5cqw}
+.node b{font:700 2.1cqw/1.05 "Barlow Condensed",sans-serif}
+.node span{font-size:1.3cqw;color:var(--muted);line-height:1.35}
+.node.eng{border-color:var(--us)}.node.eng b{color:var(--us)}
+.arrow{font:700 2.6cqw "Barlow Condensed",sans-serif;color:var(--muted)}
+.stack{display:grid;gap:1cqw}
+.call{font:700 2.4cqw "Barlow Condensed",sans-serif;letter-spacing:.06em;border:.25cqw solid;border-radius:.7cqw;padding:.6cqw 1.2cqw;text-align:center}
+.call.box{color:var(--box);border-color:var(--box)}.call.stay{color:var(--good);border-color:var(--good)}
+/* tools */
+.tools{display:grid;grid-template-columns:repeat(3,1fr);gap:1.4cqw}
+.tool{display:grid;gap:.5cqw;align-content:start}
+.tool .who{font:700 1.9cqw "Barlow Condensed",sans-serif}
+.tool code{font:600 1.35cqw "JetBrains Mono",monospace;color:var(--us)}
+.tool span{font-size:1.3cqw;color:var(--muted);line-height:1.35}
+.plan{border-color:var(--us);display:grid;gap:.8cqw}
+.plan .stops{display:flex;gap:2cqw;flex-wrap:wrap;font:600 2cqw "Barlow Condensed",sans-serif}
+.tyre{display:inline-flex;align-items:center;justify-content:center;width:2.3cqw;height:2.3cqw;border-radius:50%;border:.4cqw solid;font:700 1.05cqw "JetBrains Mono",monospace;vertical-align:middle;margin-left:.5cqw}
+.tyre.H{background:none;border-color:var(--hard)}.tyre.M{background:none;border-color:var(--med)}
+.plan ul{margin:0;padding-left:2cqw;font-size:1.35cqw;color:var(--muted);display:grid;gap:.3cqw}
+/* radio */
+.radio{display:grid;gap:1.2cqw;align-self:center;max-width:84%}
+.msg{display:grid;grid-template-columns:15cqw 1fr;gap:1.5cqw;align-items:baseline}
+.msg .w{font:700 1.6cqw "Barlow Condensed",sans-serif;letter-spacing:.05em;color:var(--muted)}
+.msg .w small{display:block;font:500 1.15cqw "IBM Plex Sans",sans-serif;letter-spacing:0;color:var(--box)}
+.msg p{margin:0;font-size:1.8cqw;line-height:1.35;border-left:.3cqw solid var(--line);padding-left:1.4cqw}
+.msg.eng .w{color:var(--us)}.msg.eng p{border-left-color:var(--us)}
+.msg.fin p{color:var(--good);border-left-color:var(--good)}
+/* systems */
+.sys{display:grid;gap:1cqw}
+.sy{display:grid;grid-template-columns:17cqw 1fr;gap:1.4cqw;align-items:baseline;padding-bottom:.9cqw;border-bottom:1px solid var(--line)}
+.sy b{font:700 2.1cqw "Barlow Condensed",sans-serif}
+.sy span{font-size:1.45cqw;color:var(--muted)}
+.sy.me b{color:var(--us)}
+.score{display:grid;gap:1.1cqw;align-content:center}
+.score .eq{font:700 2.2cqw/1.2 "Barlow Condensed",sans-serif}
+/* tower */
+.tower{display:grid;gap:.9cqw;align-self:center}
+.tr{display:grid;grid-template-columns:4cqw 19cqw 1fr 9cqw 10cqw 7cqw;align-items:center;gap:1.4cqw;font-size:1.6cqw;padding:.3cqw 0}
+.tr.hd{font:600 1.25cqw "Barlow Condensed",sans-serif;letter-spacing:.06em;color:var(--muted)}
+.tr .p{font:700 2.4cqw "Barlow Condensed",sans-serif;text-align:center;color:var(--muted)}
+.tr .n{font:600 2.3cqw "Barlow Condensed",sans-serif}
+.tr .v{font-family:"JetBrains Mono",monospace;text-align:right;white-space:nowrap}
+.tr.me{background:color-mix(in srgb,var(--us) 16%,transparent);border-radius:.8cqw}
+.tr.me .p,.tr.me .n{color:var(--us)}
+.track{height:2.4cqw;background:var(--panel);border-radius:.5cqw;position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:.5cqw;background:#4a5262}
+.tr.me .track i{background:var(--us)}
+.track em{position:absolute;top:0;font:700 1.35cqw/2.4cqw "JetBrains Mono",monospace;font-style:normal;padding-left:.8cqw;white-space:nowrap}
+/* big numbers */
+.bigs{display:grid;grid-template-columns:repeat(3,1fr);gap:2cqw;align-self:center}
+.bg b{display:block;font:700 7cqw/1 "Barlow Condensed",sans-serif;color:var(--us);white-space:nowrap}
+.bg span{font-size:1.55cqw;line-height:1.35;display:block;margin-top:.6cqw}
+.vs{display:grid;gap:.9cqw;margin-top:1.4cqw}
+.vr{display:grid;grid-template-columns:22cqw 1fr 8cqw;gap:1.2cqw;align-items:center;font-size:1.4cqw}
+.vr .track i{background:#4a5262}.vr.me .track i{background:var(--us)}
+.vr .v{font-family:"JetBrains Mono",monospace;text-align:right}
+/* ablations */
+.abl{display:grid;grid-template-columns:repeat(3,1fr);gap:1.6cqw;align-self:center}
+.ab{display:grid;gap:.9cqw;align-content:start}
+.ab .nm{font:700 2.3cqw "Barlow Condensed",sans-serif}
+.ab .ds{font-size:1.3cqw;color:var(--muted);min-height:3.6cqw}
+.ab .k{display:grid;grid-template-columns:7cqw 1fr;gap:1cqw;align-items:center;font-size:1.3cqw}
+.ab .k .track{height:2cqw}
+.ab .k em{line-height:2cqw;font-size:1.2cqw}
+.ab.best{border-color:var(--good)}.ab.best .nm{color:var(--good)}
+.ab.me{border-color:var(--us)}.ab.me .nm{color:var(--us)}
+/* wrong */
+.two{display:grid;grid-template-columns:1fr 1.5fr;gap:2.4cqw;align-self:center}
+.tl{display:grid;grid-template-columns:10cqw repeat(3,1fr);gap:.7cqw .8cqw}
+.tl .lh{font:700 1.7cqw "Barlow Condensed",sans-serif;text-align:center;padding:.4cqw;border-radius:.5cqw;background:var(--slide)}
+.tl .lh.vsc{background:var(--sc);color:#0e1116}
+.tl .rl{font:600 1.45cqw "Barlow Condensed",sans-serif;align-self:center}
+.cell{background:var(--slide);border:1px solid var(--line);border-radius:.7cqw;padding:.8cqw;font-size:1.15cqw;line-height:1.3;min-height:5.6cqw}
+.cell b{font-family:"Barlow Condensed",sans-serif;font-size:1.55cqw;display:block}
+.cell.pit{border-color:var(--box)}.cell.pit b{color:var(--box)}
+.cell.good{border-color:var(--good)}.cell.good b{color:var(--good)}
+.cell.blank{background:none;border-style:dashed}
+.fx{display:grid;gap:.8cqw;align-self:center}
+.fr{display:grid;grid-template-columns:13cqw 1fr 20cqw 7cqw 7cqw;gap:1.4cqw;align-items:center;font-size:1.3cqw;line-height:1.35;background:var(--slide);border:1px solid var(--line);border-radius:.7cqw;padding:.9cqw 1.2cqw}
+.fr.hd{background:none;border:0;padding:0 1.2cqw;font:600 1.15cqw "Barlow Condensed",sans-serif;letter-spacing:.06em;color:var(--muted)}
+.fr .rc{font:600 1.7cqw "Barlow Condensed",sans-serif}
+.fr .v{font:700 1.5cqw "JetBrains Mono",monospace;text-align:right;white-space:nowrap}
+.fr .bad{color:var(--box)}.fr .ok{color:var(--good)}
+.track b.zero{position:absolute;left:50%;top:-.3cqw;bottom:-.3cqw;width:2px;background:var(--muted)}
+.huge{font:700 6cqw/1 "Barlow Condensed",sans-serif;color:var(--box)}
+.pt{font-size:1.45cqw;line-height:1.4;margin:.6cqw 0 0}
+/* takeaways */
+.take{display:grid;grid-template-columns:1.25fr 1fr;gap:2.6cqw;align-self:center}
+.tk{display:grid;gap:1.3cqw}
+.ti{display:grid;grid-template-columns:3.4cqw 1fr;gap:1.2cqw;align-items:baseline}
+.ti b{font:700 2.6cqw "Barlow Condensed",sans-serif;color:var(--us)}
+.ti p{margin:0;font-size:1.6cqw;line-height:1.38}
+.ti p strong{font-weight:600}
+.next{border-color:var(--box);display:grid;gap:1cqw;align-content:start}
+.next .lbl{color:var(--box)}
+.next p{margin:0;font-size:1.4cqw;line-height:1.38}
+/* reality check */
+.real{display:grid;grid-template-columns:1fr 1.25fr;gap:2.8cqw;align-self:center}
+.cal{display:grid;gap:1.1cqw}
+.cr{display:grid;grid-template-columns:8cqw 1fr;gap:1.2cqw;align-items:center}
+.cr .bn{font:600 1.5cqw "Barlow Condensed",sans-serif;color:var(--muted);text-align:right}
+.cr .pr{display:grid;gap:.35cqw}
+.cr .track{height:1.7cqw}
+.cr .track em{font-size:1.1cqw;line-height:1.7cqw}
+.cr .said i{background:#4a5262}.cr .hap i{background:var(--us)}
+.key{display:flex;gap:2cqw;font-size:1.2cqw;color:var(--muted)}
+.key i{display:inline-block;width:1.4cqw;height:1.1cqw;border-radius:.3cqw;margin-right:.5cqw;vertical-align:middle}
+.demo{margin-top:.6cqw;font:700 2.4cqw "Barlow Condensed",sans-serif;letter-spacing:.04em;color:var(--good)}
+</style>
+
+<div class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>PitWall presentation</h1>
+      <p class="note">13 slides. Numbers are from docs/final-results.md, docs/ablation-results.md and eval/rival_score.py; slide 13's "being tested" box changes once the rerun is in.</p>
+    </div>
+    <div class="nav"><button id="prev" aria-label="Previous slide">◀</button><span id="count">1 / 13</span><button id="next" aria-label="Next slide">▶</button><button id="present">Present</button></div>
+  </div>
+
+  <div class="deck" id="deck" tabindex="0" aria-label="Presentation slides">
+
+    <!-- 1 -->
+    <section class="slide" aria-label="Title">
+      <div class="s" style="grid-template-rows:auto 1fr auto">
+        <span class="lap"><b>LAP 1</b> / 13</span>
+        <div>
+          <p class="title">PIT<span class="us">WALL</span></p>
+          <p class="sub" style="margin-top:1.4cqw">Four AI agents make the pit calls, lap by lap, on replayed 2026 Formula 1 races.</p>
+        </div>
+        <div></div>
+        <div style="display:grid;gap:1.1cqw">
+          <div class="row"><span class="us">LEC · AI pit wall</span><div class="bar"><i class="S" style="flex:23">S</i><i class="H" style="flex:22">H</i><i class="M" style="flex:25">M</i></div></div>
+          <div class="row"><span>LEC · real team</span><div class="bar"><i class="S" style="flex:16">S</i><i class="H" style="flex:20">H</i><i class="M" style="flex:20">M</i><i class="M" style="flex:14">M</i></div></div>
+        </div>
+      </div>
+      <span class="foot">Valarie · Aidan · CS486 Multi-Agent Systems · December 2026</span>
+    </section>
+
+    <!-- 2 -->
+    <section class="slide" aria-label="The problem">
+      <div class="s">
+        <span class="lap"><b>LAP 2</b> / 13</span>
+        <h2 class="h">When do you stop for new tyres?</h2>
+        <p class="sub">Every lap, a pit wall decides: stay out on tyres that keep getting slower, or lose about 22 s in the pits for fresh ones.</p>
+        <div class="cols" style="grid-template-columns:1.35fr 1fr;align-self:stretch">
+          <div class="fig panel" id="saw" style="padding:0"></div>
+          <div class="facts" style="align-content:center">
+            <div class="fact"><b class="or">22 s</b><span>lost for each pit stop at green-flag speed</span></div>
+            <div class="fact"><b>0.1–0.2 s</b><span>slower every lap as a set of tyres wears</span></div>
+            <div class="fact"><b>2 types</b><span>a dry race must use two different tyre compounds</span></div>
+            <div class="fact"><b style="color:var(--sc)">SC / VSC</b><span>a safety car makes a stop cheaper; a red flag makes it free</span></div>
+          </div>
+        </div>
+      </div>
+      <span class="foot">Plus rivals: stop first to undercut them, or later to overcut. None of it is known in advance.</span>
+    </section>
+
+    <!-- 3 -->
+    <section class="slide" aria-label="The setup">
+      <div class="s">
+        <span class="lap"><b>LAP 3</b> / 13</span>
+        <h2 class="h">Replay a real race, change only our driver's stops</h2>
+        <p class="sub">Every other car drives its real race. The system never sees a lap that hasn't happened yet.</p>
+        <div style="display:grid;gap:0;align-self:center">
+          <div class="loop">
+            <div class="step"><span class="n">1</span><b>End of lap N</b><span>Snapshot of laps 1…N only: order, gaps, tyres, race control</span></div>
+            <div class="step key"><span class="n">2</span><b>System decides</b><span>BOX or STAY OUT, and which tyres</span></div>
+            <div class="step"><span class="n">3</span><b>Simulator runs lap N+1</b><span>Our driver's real lap, changed only where our strategy differs: tyres, pit loss, traffic</span></div>
+            <div class="step"><span class="n">4</span><b>Score at the flag</b><span>Against the real strategy, replayed through the same simulator</span></div>
+          </div>
+          <div class="ret"><span>repeat every lap</span></div>
+        </div>
+      </div>
+      <span class="foot">Data: 7 races from OpenF1 after the model's training cutoff. Replaying the real strategy reproduces every real result exactly; a different strategy changes only the laps it affects.</span>
+    </section>
+
+    <!-- 4 -->
+    <section class="slide" aria-label="The agents">
+      <div class="s">
+        <span class="lap"><b>LAP 4</b> / 13</span>
+        <h2 class="h">Four agents, and most laps nobody is called</h2>
+        <p class="sub">Code checks for triggers. A trigger wakes only the agents it needs; no trigger means the plan stands and no AI runs.</p>
+        <div class="flow">
+          <div class="node"><b>Triggers</b><span>safety car, rival pits, planned stop due, pace drop, undercut range, check-in</span></div>
+          <span class="arrow">→</span>
+          <div class="stack">
+            <div class="node"><b>Telemetry Analyst</b><span>tyre wear, laps left, cliff</span></div>
+            <div class="node"><b>Rival Modeler</b><span>who pits in the next 3 laps</span></div>
+          </div>
+          <span class="arrow">→</span>
+          <div class="node"><b>Strategist</b><span>owns Plan A; changes it only when a belief changes</span></div>
+          <span class="arrow">→</span>
+          <div class="stack">
+            <div class="node eng"><b>Race Engineer</b><span>accepts, or sends it back (twice at most); makes the call</span></div>
+            <div class="call box">BOX, BOX</div>
+            <div class="call stay">STAY OUT</div>
+          </div>
+        </div>
+      </div>
+      <span class="foot">Event-driven routing: about 9 cents a race, twice a single agent; calling every agent every lap costs about 3× more again.</span>
+    </section>
+
+    <!-- 5 -->
+    <section class="slide" aria-label="Tools and plan">
+      <div class="s">
+        <span class="lap"><b>LAP 5</b> / 13</span>
+        <h2 class="h">Agents use tools, and commit to a plan</h2>
+        <p class="sub">Each agent gets the tools for its job, sliced to the current lap. Every call is logged.</p>
+        <div class="cols" style="grid-template-columns:1.4fr 1fr">
+          <div class="tools">
+            <div class="tool panel"><span class="who">Telemetry</span><code>stint_pace</code><span>fits wear on our set, with confidence</span><code>query_laps</code><span>raw lap times so far</span></div>
+            <div class="tool panel"><span class="who">Rivals</span><code>rival_summary</code><span>nearby cars' tyres, age, pace</span><code>get_race_control</code><span>flags and messages</span></div>
+            <div class="tool panel"><span class="who">Strategist</span><code>plan_search</code><span>every legal plan, ranked; traffic after each stop</span><code>simulate</code><span>a plan to the flag vs rivals</span></div>
+          </div>
+          <div class="plan panel">
+            <span class="lbl">PLAN A · MADRID, HUL, LAP 12</span>
+            <div class="stops"><span>Lap 28 →<span class="tyre H">H</span></span></div>
+            <ul><li>If a safety car or VSC comes while the tyres are 10+ laps old, bring the stop forward.</li><li>As lap 28 nears, compare it with laps 31–33; keep 28 if the tyres can't go further.</li></ul>
+          </div>
+        </div>
+      </div>
+      <span class="foot">Ablation: agents writing their own analysis code in a sandbox (run_python) instead of these tools.</span>
+    </section>
+
+    <!-- 6 -->
+    <section class="slide" aria-label="Negotiation">
+      <div class="s">
+        <span class="lap"><b>LAP 6</b> / 13</span>
+        <h2 class="h">The engineer sends a bad plan back</h2>
+        <p class="sub">Madrid, HUL, lap 12, from the replay log.</p>
+        <div class="radio">
+          <div class="msg"><span class="w">STRATEGIST</span><p>Move the stop from lap 28 to lap 18 for hards: the race model now favours stopping earlier.</p></div>
+          <div class="msg eng"><span class="w">RACE ENGINEER<small>send back · round 1</small></span><p>“What plan_search result supports moving the stop from lap 28 to lap 18, including the comparison with the original plan?”</p></div>
+          <div class="msg"><span class="w">STRATEGIST<small>round 2</small></span><p>Lap 18 gains only 5.5 s on the lap-28 plan, under the 10 s bar for changing a plan: keep lap 28.</p></div>
+          <div class="msg eng fin"><span class="w">RACE ENGINEER</span><p>Accepted. Stay out this lap.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section class="slide" aria-label="Evaluation">
+      <div class="s">
+        <span class="lap"><b>LAP 7</b> / 13</span>
+        <h2 class="h">Four systems, same races, same luck</h2>
+        <p class="sub">21 race/driver pairs (front, middle and back of 7 races) × 3 seeds = 63 runs per system.</p>
+        <div class="cols" style="grid-template-columns:1.5fr 1fr">
+          <div class="sys">
+            <div class="sy"><b>Simple rules</b><span>fixed rules of thumb: tyre age, safety cars</span></div>
+            <div class="sy"><b>Optimiser</b><span>searches every plan in the lap-time model, no AI</span></div>
+            <div class="sy"><b>Single AI</b><span>one agent makes every call, with the same tools</span></div>
+            <div class="sy me"><b>AI pit wall</b><span>the four agents, event routing, committed plan</span></div>
+          </div>
+          <div class="score panel">
+            <span class="lbl">SCORE FOR ONE RUN</span>
+            <span class="eq">system's race time<br>− <span style="color:var(--muted)">real strategy's race time</span></span>
+            <span style="font-size:1.35cqw;color:var(--muted)">Both in our simulator, same seed, so both get the same safety cars and noise. Negative = faster than the real team. Lapped runs count on place only.</span>
+          </div>
+        </div>
+      </div>
+      <span class="foot">Model for all AI runs: GPT-6 Luna. Races that finished under a safety car are left out: the order freezes, so strategies can't be told apart.</span>
+    </section>
+
+    <!-- 8 -->
+    <section class="slide" aria-label="Results">
+      <div class="s">
+        <span class="lap"><b>LAP 8</b> / 13</span>
+        <h2 class="h">The AI pit wall beats the real teams, and ties the optimiser</h2>
+        <p class="sub">Mean race time against the real team's strategy (negative = faster), 63 runs each.</p>
+        <div class="tower" id="tower"></div>
+      </div>
+      <span class="foot">Head to head, the AI pit wall and the optimiser are level: 14 runs faster, 14 slower, 26 the same (p = 0.98). Lapped runs count on place only.</span>
+    </section>
+
+    <!-- 9 -->
+    <section class="slide" aria-label="Multi vs single">
+      <div class="s">
+        <span class="lap"><b>LAP 9</b> / 13</span>
+        <h2 class="h">Four agents beat one agent, significantly</h2>
+        <p class="sub">Same race, driver and seed, multi-agent against single agent (54 pairs timed for both).</p>
+        <div style="display:grid;align-self:center">
+          <div class="bigs">
+            <div class="bg"><b>−2.2 s</b><span>faster on the mean</span></div>
+            <div class="bg"><b>21 vs 10</b><span>runs faster vs slower<br><span style="color:var(--muted)">(23 the same)</span></span></div>
+            <div class="bg"><b>p = 0.02</b><span>Wilcoxon; 0.048 with each driver's seeds averaged</span></div>
+          </div>
+          <div class="vs" id="vs"></div>
+        </div>
+      </div>
+      <span class="foot">The single agent is also significantly behind the optimiser (p = 0.005): the structure is what makes the LLM competitive.</span>
+    </section>
+
+    <!-- 10 -->
+    <section class="slide" aria-label="Ablations">
+      <div class="s">
+        <span class="lap"><b>LAP 10</b> / 13</span>
+        <h2 class="h">Routing saves two-thirds of the cost; code doesn't beat tools</h2>
+        <p class="sub">The AI pit wall three ways, 8 pairs, 1 seed, on an earlier version of the agents and simulator.</p>
+        <div class="abl" id="abl"></div>
+      </div>
+      <span class="foot">8 pairs, one seed and an older version: indications, not significant differences. Code mode includes the shared function library.</span>
+    </section>
+
+    <!-- 11 -->
+    <section class="slide" aria-label="Where it loses">
+      <div class="s">
+        <span class="lap"><b>LAP 11</b> / 13</span>
+        <h2 class="h">Every loss we read had a cause we could fix</h2>
+        <p class="sub">Each fix came from one losing run's log, and was made as a general rule, then checked on the optimiser or the real data.</p>
+        <div class="fx">
+          <div class="fr hd"><span>RACE</span><span>WHAT WENT WRONG</span><span>FIX</span><span class="v">BEFORE</span><span class="v">AFTER</span></div>
+          <div class="fr"><span class="rc">Monza · NOR</span><span>Free tyre change at a red flag: softs, then a second stop. Generic tyre numbers, no data yet.</span><span>Start from last year's race at the track</span><span class="v bad">+35 s</span><span class="v ok">+13 s</span></div>
+          <div class="fr"><span class="rc">Monza · NOR</span><span>VSC stop "2.2 s faster", but the stop cost was never measured (every stop was under the red flag).</span><span>"Too close to call" while the stop cost is assumed</span><span class="v bad">+13 s</span><span class="v ok">0.0 s</span></div>
+          <div class="fr"><span class="rc">Marina Bay · HAD</span><span>The real car's battle with OCO was copied into our clean-air laps; read as a tyre cliff, extra stop.</span><span>Simulator: real traffic stays with the real position</span><span class="v bad">+8.3 s</span><span class="v ok">−1.6 s</span></div>
+          <div class="fr"><span class="rc">Budapest · LEC</span><span>A tyre life guessed on lap 1 with no data; the engineer used it, the plan kept it: healthy softs off on lap 9.</span><span>No guessing; no green-flag stop in the first 15% without a reason</span><span class="v bad">+7.1 s</span><span class="v ok">−3.1 s</span></div>
+        </div>
+      </div>
+      <span class="foot">Found on the same 7 races we report, so results on unseen races are likely a little worse. Each rule was checked beyond its one run: e.g. the early-stop rule allows 186 of the real teams' 191 green-flag stops.</span>
+    </section>
+
+    <!-- 12 -->
+    <section class="slide" aria-label="Checked against real teams">
+      <div class="s">
+        <span class="lap"><b>LAP 12</b> / 13</span>
+        <h2 class="h">Checked against real teams: it spots stops, but over-promises</h2>
+        <p class="sub">Every "will this car pit in the next 3 laps?" from the Rival Modeler, checked against the stops the real teams made. 6,754 predictions in 63 runs, made without seeing later laps.</p>
+        <div class="real">
+          <div class="facts">
+            <div class="fact"><b class="us">374</b><span>of 591 real stops seen coming: it said 50% or more in the 3 laps before</span></div>
+            <div class="fact"><b class="us">0.72</b><span>ranking score (AUC) against 0.65 for a tyre-age model and 0.50 for guessing</span></div>
+            <div class="fact"><b class="or">84%</b><span>is what it says when only <b style="font:inherit;color:var(--ink)">26%</b> of cars then stop: its numbers run hot. Rescaled on other races, it's the most accurate of all.</span></div>
+          </div>
+          <div class="panel" style="display:grid;gap:1.1cqw">
+            <span class="lbl">WHAT IT SAID VS WHAT HAPPENED</span>
+            <div class="cal" id="cal"></div>
+            <div class="key"><span><i style="background:#4a5262"></i>said</span><span><i style="background:var(--us)"></i>really stopped</span></div>
+          </div>
+        </div>
+      </div>
+      <span class="foot">The tyre model is a logistic fit on tyre age, compound, laps left and safety cars, trained on the other races only. Stops 3 laps ahead are hard to call: the best model removes only about 4% of the error of always guessing the average.</span>
+    </section>
+
+    <!-- 13 -->
+    <section class="slide" aria-label="Takeaways">
+      <div class="s">
+        <span class="lap"><b>LAP 13</b> / 13</span>
+        <h2 class="h">What we learned</h2>
+        <p class="sub" style="visibility:hidden">.</p>
+        <div class="take">
+          <div class="tk">
+            <div class="ti"><b>1</b><p><strong>Structure beats one big agent.</strong> Roles, a committed plan and a reviewer beat a single LLM, significantly (p = 0.02).</p></div>
+            <div class="ti"><b>2</b><p><strong>The agents beat the real teams on average, but only tie plain search.</strong> They start from it; their own calls win as often as they lose.</p></div>
+            <div class="ti"><b>3</b><p><strong>Agents can talk each other into a mistake.</strong> A guessed number, defended by a committed plan, boxed healthy tyres. Hard rules in code stop that.</p></div>
+            <div class="ti"><b>4</b><p><strong>Read the logs.</strong> Every big loss pointed to a fixable cause, in the agents or in the simulator.</p></div>
+          </div>
+          <div class="next panel">
+            <span class="lbl">NEXT STEPS</span>
+            <p>Test on races nobody has looked at: the fixes were found on these 7.</p>
+            <p>Give tyre-cliff estimates an error bar, like the stop cost.</p>
+            <p>Recalibrate the Rival Modeler's probabilities.</p>
+            <span class="demo">NEXT: LIVE DEMO OF THE REPLAY VIEWER</span>
+          </div>
+        </div>
+      </div>
+      <span class="foot">Code, data and results: github.com/vrinhae/boxbox</span>
+    </section>
+
+  </div>
+</div></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const SYS = [
+  {n: "AI pit wall", mean: -2.5, med: -0.6, place: 87, stops: 1.59, me: true},
+  {n: "Optimiser", mean: -2.2, med: 0.0, place: 86, stops: 1.67},
+  {n: "Single AI", mean: 3.1, med: 0.0, place: 73, stops: 1.54},
+  {n: "Simple rules", mean: 4.7, med: 3.8, place: 46, stops: 1.81},
+];
+const mx = Math.max(...SYS.map(s => Math.abs(s.mean)));
+const sg = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + " s";
+$("tower").innerHTML = `<div class="tr hd"><span></span><span>SYSTEM</span><span>MEAN VS REAL &nbsp;(← faster · slower →)</span><span class="v">MEDIAN</span><span class="v">SAME/BETTER PLACE</span><span class="v">STOPS</span></div>` +
+  SYS.map((s, i) => {
+    const w = Math.abs(s.mean) / mx * 40, left = s.mean < 0 ? 50 - w : 50;
+    const col = s.me ? "var(--us)" : s.mean < 0 ? "var(--good)" : "#4a5262";
+    const lab = s.mean < 0 ? `<em style="right:${(100 - left + 0.5).toFixed(1)}%;padding-left:0;padding-right:.8cqw">${sg(s.mean)}</em>`
+                           : `<em style="left:${(50 + w).toFixed(1)}%">${sg(s.mean)}</em>`;
+    return `<div class="tr${s.me ? " me" : ""}"><span class="p">${i + 1}</span><span class="n">${s.n}</span>
+    <div class="track"><b class="zero"></b><i style="left:${left.toFixed(1)}%;width:${w.toFixed(1)}%;background:${col}"></i>${lab}</div>
+    <span class="v">${sg(s.med)}</span><span class="v">${s.place}%</span><span class="v">${s.stops.toFixed(2)}</span></div>`;
+  }).join("");
+
+const VS = [["Places lost vs real (mean)", 0.05, 0.35, v => "+" + v.toFixed(2)], ["Tyre-rule breaks", 0, 4, v => String(v)], ["Cost per run", 0.088, 0.044, v => "$" + v.toFixed(3)]];
+$("vs").innerHTML = VS.map(([lab, a, b, f]) => {
+  const m = Math.max(a, b);
+  return `<div class="vr me"><span>${lab}: <span class="us">AI pit wall</span></span><div class="track"><i style="width:${(a / m * 100).toFixed(0)}%"></i></div><span class="v">${f(a)}</span></div>` +
+         `<div class="vr"><span style="padding-left:2cqw">Single AI</span><div class="track"><i style="width:${(b / m * 100).toFixed(0)}%"></i></div><span class="v">${f(b)}</span></div>`;
+}).join("");
+
+const CAL = [["0–10%", 5, 4], ["10–30%", 19, 11], ["30–50%", 42, 14], ["50–70%", 63, 17], ["70–100%", 84, 26]];
+$("cal").innerHTML = CAL.map(([b, said, hap]) => `<div class="cr"><span class="bn">${b}</span><div class="pr">
+  <div class="track said"><i style="width:${said * 0.8}%"></i><em style="left:${said * 0.8}%">${said}%</em></div>
+  <div class="track hap"><i style="width:${hap * 0.8}%"></i><em style="left:${hap * 0.8}%">${hap}%</em></div></div></div>`).join("");
+
+const AB = [
+  {n: "Event routing", d: "the agents only when a trigger fires (the main system)", mean: 3.9, med: 0.1, tok: 4.5, cls: "me"},
+  {n: "Fixed routing", d: "every agent, every lap", mean: -1.1, med: 0.1, tok: 13.8, cls: "best"},
+  {n: "Code mode", d: "agents write Python in a sandbox instead of the tools", mean: 4.1, med: 1.8, tok: 6.3, cls: ""},
+];
+const tm = Math.max(...AB.map(a => a.tok)), am = Math.max(...AB.map(a => Math.abs(a.mean)));
+const kv = (k, w, txt, col) => `<div class="k"><span>${k}</span><div class="track"><i style="width:${w}%;background:${col}"></i><em style="left:${w}%">${txt}</em></div></div>`;
+$("abl").innerHTML = AB.map(a => `<div class="ab panel ${a.cls}"><span class="nm">${a.n}</span><span class="ds">${a.d}</span>
+  ${kv("Mean", (Math.abs(a.mean) / am * 62).toFixed(0), (a.mean > 0 ? "+" : "") + a.mean.toFixed(1) + " s", a.mean < 0 ? "var(--good)" : "#4a5262")}
+  ${kv("Median", (Math.abs(a.med) / 1.8 * 62).toFixed(0), "+" + a.med.toFixed(1) + " s", "#4a5262")}
+  ${kv("Tokens", (a.tok / tm * 62).toFixed(0), a.tok.toFixed(1) + "M", "var(--box)")}</div>`).join("");
+
+// slide 2: lap time over a stint, one stop vs two stops
+const saw = $("saw");
+const drawSaw = () => {
+  const W = saw.clientWidth, H = saw.clientHeight, L = W * .07, R = W * .03, T = H * .14, B = H * .14, N = 60;
+  const lapT = (plan, l) => { let s = 0; for (const p of plan) if (l > p) s = p; return 0.0 + 0.11 * (l - s) - 0.025 * l + (s ? 0.25 : 0); };
+  const plans = [{p: [30], c: "var(--us)", n: "one stop"}, {p: [20, 40], c: "var(--muted)", n: "two stops"}];
+  const all = plans.flatMap(pl => Array.from({length: N}, (_, i) => lapT(pl.p, i + 1)));
+  const lo = Math.min(...all), hi = Math.max(...all);
+  const x = l => L + (l - 1) / (N - 1) * (W - L - R), y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  let h = `<svg viewBox="0 0 ${W} ${H}"><text x="${L}" y="${T * .6}" font-size="${Math.max(10, W / 60)}">lap time (slower ↑)</text>`;
+  for (const l of [1, 20, 40, 60]) h += `<text x="${x(l)}" y="${H - B * .35}" font-size="${Math.max(10, W / 60)}" text-anchor="middle">lap ${l}</text>`;
+  plans.forEach(pl => {
+    const pts = Array.from({length: N}, (_, i) => `${x(i + 1).toFixed(1)},${y(lapT(pl.p, i + 1)).toFixed(1)}`).join(" ");
+    h += `<polyline points="${pts}" fill="none" stroke="${pl.c}" stroke-width="${pl.c.includes("us") ? 3 : 2}" stroke-linejoin="round"/>`;
+    pl.p.forEach(p => h += `<line x1="${x(p + .5)}" x2="${x(p + .5)}" y1="${T}" y2="${H - B}" stroke="${pl.c}" stroke-dasharray="4 4" opacity=".6"/>`);
+    h += `<text x="${x(N) - 4}" y="${y(lapT(pl.p, N)) - 8}" text-anchor="end" font-size="${Math.max(10, W / 55)}" style="fill:${pl.c}">${pl.n}</text>`;
+  });
+  saw.innerHTML = h + `<text x="${x(30.5) + 6}" y="${T + 14}" font-size="${Math.max(10, W / 62)}" style="fill:var(--box)">stop: +22 s</text></svg>`;
+};
+const roSaw = new ResizeObserver(drawSaw); roSaw.observe(saw);
+
+const deck = $("deck"), slides = [...deck.children], count = $("count");
+let cur = 0;
+const go = i => { cur = Math.max(0, Math.min(slides.length - 1, i)); slides[cur].scrollIntoView({behavior: "smooth", block: "nearest", inline: "start"}); };
+$("prev").addEventListener("click", () => go(cur - 1));
+$("next").addEventListener("click", () => go(cur + 1));
+$("present").addEventListener("click", () => { try { const p = deck.requestFullscreen?.(); if (p && p.catch) p.catch(() => {}); } catch (e) {} setTimeout(() => go(cur), 300); });
+document.addEventListener("keydown", e => {
+  if (["ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+  if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+});
+deck.addEventListener("scroll", () => { const w = slides[0].getBoundingClientRect().width + (document.fullscreenElement ? 0 : 16); cur = Math.round(deck.scrollLeft / w); count.textContent = `${cur + 1} / ${slides.length}`; }, {passive: true});
+}
+</script>
