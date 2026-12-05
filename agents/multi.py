@@ -114,7 +114,11 @@ ROLE_TOOLS = {
                        "pit, traffic) is worth more than the time difference; check that with simulate and say "
                        "why. Its times have errors of several seconds: once the two-compound rule is met, add or "
                        "keep a green-flag stop only if plan_search shows it at least 10 s faster than the plan "
-                       "with one stop fewer, or the tyres can't reach the flag. pit_loss_seen, stint_pace and "
+                       "with one stop fewer, or the tyres can't reach the flag. Check each plan's after_first_stop: "
+                       "rejoining stuck behind a car we can't pass costs time every lap until we get by, and moving "
+                       "the stop a lap or two (or another compound) can avoid it. If stuck_now says we're losing time "
+                       "behind a car, a stop into clean air pays only if that loss times the laps left is more than "
+                       "plan_search's extra time for the stop (being stuck often ends on its own). pit_loss_seen, stint_pace and "
                        "rival_summary are there too."),
     },
     "code": {

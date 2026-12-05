@@ -13,7 +13,10 @@ come in. Pit loss is the median green-flag stop seen so far, else PRIOR["pit_los
     simulate(snap, stops=[{"lap": 30, "compound": "HARD"}])      # the LLM tool
     best_plans(snap, fit_pace(snap))                             # every 0/1/2-stop plan, ranked (optimiser)
 
-Not modelled (said in every reply): traffic, rivals reacting, future safety cars.
+Traffic (tools/traffic.py): every plan's first stop says who we'd rejoin behind and whether we'd
+likely be stuck, with how hard passing has been in this race; plan_search also says if we're stuck
+behind a car now. Not modelled (said in every reply): traffic later in a stint, rivals reacting,
+future safety cars.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import numpy as np
 
 from data.schema import Compound, LapSnapshot, TrackStatus
 from tools.analysis import _typical_stints, pit_loss_seen, stint_pace
+from tools.traffic import passing, rejoin, stuck_now
 
 DRY = ("SOFT", "MEDIUM", "HARD")
 PRIOR = {
@@ -228,11 +232,15 @@ def simulate(snap: LapSnapshot, stops: list | None = None, rival_assumptions: di
         "two_compound_rule_met": not _needs_two(snap, used),
         "predicted_position": None if i is None else first_in_window + ahead,
         "rivals": rivals,
+        "after_first_stop": ({k: v for k, v in rejoin(snap, plan[0][0], plan[0][1], model,
+                                                    passing(snap, model)["pace_needed_for_even_chance_s"]).items()
+                              if k not in ("stop_lap", "compound")} if plan else None),
         "model": {"confidence": model.confidence, "clean_laps": model.clean_laps,
                   "wear_s_per_lap": {c: round(w, 3) for c, w in model.wear.items()},
                   "offset_vs_medium_s": {c: round(o, 2) for c, o in model.offset.items()},
                   "pit_loss_s": round(model.pit_loss, 1), "notes": model.notes},
-        "not_modelled": "traffic, rivals reacting to us, future safety cars; nearby cars on intermediates "
+        "not_modelled": "traffic beyond the first lap after a stop, rivals reacting to us, future safety cars; "
+                        "nearby cars on intermediates "
                         "or wets aren't in `rivals` and keep their current place",
     }
 
@@ -298,16 +306,29 @@ def plan_search(snap: LapSnapshot, max_stops: int = 2) -> dict:
     ranked = sorted(best.values(), key=lambda r: r[0])[:6]
     fastest = ranked[0][0] if ranked else 0.0
     free = snap.track_status.value == "RED"
+    pas = passing(snap, model)
+    need = pas["pace_needed_for_even_chance_s"]
+
+    def row(t, plan):
+        r = {"stops": [{"lap": lap, "compound": c} for lap, c in plan] or "no more stops",
+             "predicted_time_to_flag_s": round(t, 1), "slower_than_best_s": round(t - fastest, 1)}
+        if plan:
+            r["after_first_stop"] = {k: v for k, v in rejoin(snap, plan[0][0], plan[0][1], model, need).items()
+                                     if k not in ("stop_lap", "compound")}
+        return r
+
+    stuck = stuck_now(snap, model)
     return {
-        "plans": [{"stops": [{"lap": lap, "compound": c} for lap, c in plan] or "no more stops",
-                   "predicted_time_to_flag_s": round(t, 1), "slower_than_best_s": round(t - fastest, 1)}
-                  for t, plan in ranked],
+        "plans": [row(t, plan) for t, plan in ranked],
+        "passing_here": pas,
+        "stuck_now": stuck or "no: not stuck behind a car",
         "stop_cost_s": 0.0 if free else round(model.pit_loss * NEUTRAL_PIT_FACTOR.get(snap.track_status.value, 1.0), 1),
         "note": ("Red flag: the race is stopped and a tyre change now is free." if free else
                  "Stops on the coming lap cost less under a safety car or VSC." if snap.track_status.value in ("SC", "VSC")
                  else "") or None,
         "model": {"confidence": model.confidence, "clean_laps": model.clean_laps},
         "tyre_cliff_included_s_per_lap": round(cliff, 2) if cliff else None,
-        "not_modelled": "rivals and undercuts, traffic, future safety cars: check those with simulate and the "
+        "not_modelled": "rivals and undercuts, traffic beyond the first lap after a stop, future safety cars: "
+                        "check those with simulate and the "
                         "Rival Modeler's report",
     }

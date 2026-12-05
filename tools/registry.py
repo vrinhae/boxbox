@@ -103,8 +103,9 @@ TOOL_SPECS += [
                 "fitted on this race's laps so far (pace per driver, compound offset, tyre wear, fuel, pit loss). "
                 "Returns our predicted time to the flag, whether the two-compound rule is met, our predicted "
                 "position, and the predicted gap at the flag to nearby cars (negative = they finish ahead) "
-                "under stated assumptions about their stops. Compare plans by calling it once per plan. "
-                "Ignores traffic, rivals reacting to us and future safety cars."
+                "under stated assumptions about their stops, and after_first_stop: who we'd rejoin behind and "
+                "whether we'd likely be stuck there. Compare plans by calling it once per plan. "
+                "Ignores later traffic, rivals reacting to us and future safety cars."
             ),
             "parameters": {
                 "type": "object",
@@ -141,8 +142,11 @@ TOOL_SPECS += [
                 "return the fastest plan for each tyre sequence, fastest first, with how much slower each is than "
                 "the best. Knows that a stop under a safety car or VSC is cheaper and under a red flag is free, and "
                 "includes a tyre cliff stint_pace sees in clean air (its extra loss on every lap still run on "
-                "these tyres), so it says whether stopping for the cliff beats riding it out. "
-                "Doesn't model rivals, undercuts, traffic or future safety cars: check those with simulate."
+                "these tyres), so it says whether stopping for the cliff beats riding it out. Each plan's "
+                "after_first_stop says who we'd rejoin behind and whether we'd likely be stuck there (within "
+                "1.5 s of a car on our lap we're not fast enough to pass, by passing_here: how hard passing has "
+                "been in this race); stuck_now says if we're stuck behind a car now and what it costs per lap. "
+                "Doesn't model rivals, undercuts, later traffic or future safety cars: check those with simulate."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
