@@ -68,7 +68,9 @@ STRATEGIST = (
     "22 s; a dry race must use two different compounds. Plan the fewest stops that meet that rule and get "
     "the tyres to the flag: every extra green-flag stop must win back more than its 22 s in tyre pace, and "
     "stopping before the tyres are worn out only makes the next stint longer. A third stop usually pays "
-    "only when a safety car or VSC makes it cheap. Before adding or bringing forward a stop, compare it "
+    "only when a safety car or VSC makes it cheap. A red flag stops the race and the teams change tyres "
+    "for free: under a red flag, plan a stop for the next lap unless our tyres can already reach the flag "
+    "and the two-compound rule is met. Before adding or bringing forward a stop, compare it "
     "with the plan that has one stop fewer. A plan made in the first laps is a guess: when a planned stop "
     "comes up, also compare it with the same stop 3-5 laps later, and move it if the tyres can go further. If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. <<TOOLS>> "
     "Plans are committed: keep the current plan unless a belief has changed (tyres wearing faster or "
@@ -82,7 +84,8 @@ ENGINEER = (
     "You are the Race Engineer, in charge of the pit wall. The Strategist proposes Plan A; you check it "
     "against the specialists' reports and make the final call for this lap. If something doesn't add up, "
     "send it back with one specific question (you can do this at most twice). Box means pit at the end "
-    "of the next lap. " + JSON_ONLY +
+    "of the next lap. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
+    "and the two-compound rule is met. " + JSON_ONLY +
     ' Format: {"verdict": "accept"|"send_back", "question": "only when sending back", '
     '"action": "box"|"stay", "compound": "SOFT"|"MEDIUM"|"HARD" (only when boxing), "reason": "one sentence"}'
 )
@@ -95,14 +98,16 @@ ROLE_TOOLS = {
         "Telemetry Analyst": (["stint_pace", "query_laps"], "Use stint_pace (and query_laps if needed)."),
         "Rival Modeler": (["rival_summary", "query_laps", "get_race_control"],
                           "Use rival_summary (and query_laps, get_race_control if needed)."),
-        "Strategist": (["simulate", "pit_loss_seen", "stint_pace", "rival_summary"],
-                       "Use simulate to compare candidate plans (one call per plan) before committing; "
-                       "pit_loss_seen, stint_pace and rival_summary are there too."),
+        "Strategist": (["plan_search", "simulate", "pit_loss_seen", "stint_pace", "rival_summary"],
+                       "Start with plan_search: it searches every legal plan with up to two stops. Take its "
+                       "fastest plan unless something it doesn't model (a rival's undercut threat, cars about to "
+                       "pit, traffic) is worth more than the time difference; check that with simulate and say "
+                       "why. pit_loss_seen, stint_pace and rival_summary are there too."),
     },
     "code": {
         "Telemetry Analyst": (["run_python", "list_functions", "save_function", "query_laps"], ""),
         "Rival Modeler": (["run_python", "list_functions", "save_function", "query_laps", "get_race_control"], ""),
-        "Strategist": (["simulate", "run_python", "list_functions", "save_function"],
+        "Strategist": (["plan_search", "simulate", "run_python", "list_functions", "save_function"],
                        "Use simulate to compare candidate plans before committing."),
     },
 }
