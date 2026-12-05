@@ -276,3 +276,29 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
             keep(t, lambda i, c1=c1, c2=c2: [(int(l1[i]), c1), (int(l2[i]), c2)])
     found.sort(key=lambda r: r[0])
     return found[:top]
+
+
+def plan_search(snap: LapSnapshot, max_stops: int = 2) -> dict:
+    """The optimiser as a tool: the fastest plan for each tyre sequence (up to max_stops more stops),
+    fastest first, so the Strategist starts from a full search instead of a few hand-picked plans."""
+    model = fit_pace(snap)
+    best: dict[tuple, tuple[float, list]] = {}
+    for t, plan in best_plans(snap, model, max_stops=min(2, max_stops), top=60):
+        key = tuple(c for _, c in plan)
+        if key not in best or t < best[key][0]:
+            best[key] = (t, plan)
+    ranked = sorted(best.values(), key=lambda r: r[0])[:6]
+    fastest = ranked[0][0] if ranked else 0.0
+    free = snap.track_status.value == "RED"
+    return {
+        "plans": [{"stops": [{"lap": lap, "compound": c} for lap, c in plan] or "no more stops",
+                   "predicted_time_to_flag_s": round(t, 1), "slower_than_best_s": round(t - fastest, 1)}
+                  for t, plan in ranked],
+        "stop_cost_s": 0.0 if free else round(model.pit_loss * NEUTRAL_PIT_FACTOR.get(snap.track_status.value, 1.0), 1),
+        "note": ("Red flag: the race is stopped and a tyre change now is free." if free else
+                 "Stops on the coming lap cost less under a safety car or VSC." if snap.track_status.value in ("SC", "VSC")
+                 else "") or None,
+        "model": {"confidence": model.confidence, "clean_laps": model.clean_laps},
+        "not_modelled": "rivals and undercuts, traffic, future safety cars: check those with simulate and the "
+                        "Rival Modeler's report",
+    }

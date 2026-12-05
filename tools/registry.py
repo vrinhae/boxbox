@@ -17,7 +17,7 @@ from tools.analysis import pit_loss_seen, rival_summary, stint_pace
 from tools.library import Library
 from tools.sandbox import run_python
 from tools.query import get_race_control, query_laps
-from tools.strategy import simulate
+from tools.strategy import plan_search, simulate
 
 TOOL_SPECS = [
     {
@@ -129,6 +129,22 @@ TOOL_SPECS += [
     },
 ]
 
+TOOL_SPECS += [
+    {
+        "type": "function",
+        "function": {
+            "name": "plan_search",
+            "description": (
+                "Search every legal plan with up to two more stops in the same lap-time model as simulate, and "
+                "return the fastest plan for each tyre sequence, fastest first, with how much slower each is than "
+                "the best. Knows that a stop under a safety car or VSC is cheaper and under a red flag is free. "
+                "Doesn't model rivals, undercuts, traffic or future safety cars: check those with simulate."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+]
+
 CODE_TOOL_SPECS = [
     {
         "type": "function",
@@ -181,7 +197,7 @@ LIBRARY_TOOLS = {"run_python", "list_functions", "save_function"}
 _TOOLS: dict[str, Callable[..., Any]] = {
     "query_laps": query_laps, "get_race_control": get_race_control,
     "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
-    "simulate": simulate,
+    "simulate": simulate, "plan_search": plan_search,
 }
 ANALYSIS_TOOLS = sorted(_TOOLS)       # everything except run_python and the library
 
