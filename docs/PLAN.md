@@ -22,7 +22,7 @@ Done when `get_state("2026_<race>", 20, "VER")` returns a correct snapshot and t
 Done when an LLM calls `query_laps` on the fake snapshot and the call appears in the log.
 
 ### End of week, together
-- [ ] Swap the fake snapshot for `get_state`; LLM answers "what tyres is VER on at lap 20?" from real data
+- [x] Swap the fake snapshot for `get_state`; LLM answers "what tyres is VER on at lap 20?" from real data
 
 ## Interfaces
 
@@ -152,3 +152,4 @@ None right now.
 - 2026-12-04: Final evaluation (`docs/final-results.md`): all five systems on the harness's 21 pairs x 3 seeds (315 runs, GPT-6 Luna, final instructions, red-flag fix). Median time vs the real strategy: multi_agent +1.5 s, optimiser +2.4 s, single_agent +4.4 s, rule_based +6.7 s; mean +4.4 / +2.0 / +6.7 / +11.8 s. Paired, multi_agent is 2.6 s faster than single_agent on average (faster in 62% of 52 pairs; Wilcoxon p = 0.14) and stops less (1.59 vs 2.22). No system beats the real teams overall; Monza (lap-3 red flag) costs every system 15-38 s. A Plan-A stop to a compound nobody has run now takes the nearest one run (Marina Bay has no HARD running).
 - 2026-12-04: A stop to a tyre nobody has run yet (Plan A's HARD at Marina Bay 2026, where no one ran HARD) fits the nearest compound someone has run, but while the ego has used only one dry compound never that one: HAD on MEDIUM gets SOFT, not MEDIUM again, which would break the two-compound rule. Applies to Plan-A stops and to the Engineer's box calls (which used to stay out when the planned tyre wasn't available).
 - 2026-12-04: Replay viewer for the demo: the main **Replay** tab is the mockup's design (`viz/viewer.html`, dark theme, steel-blue highlight for our driver) filled from the logs by `viz/page.py`, written for a non-technical audience: a one-line result summary, key-moment buttons, Play, agent replies rewritten as plain sentences, plain system names (AI pit wall, Single AI, Simple rules, Optimiser, Real team; seeds shown as run 1–3), a reading guide and glossary. The earlier Streamlit view stays as a **Technical details** tab (raw replies, tool calls, compare charts). On-demand runs and DNF what-ifs are still not built.
+- 2026-12-05: Report figures (#31): `python -m eval.plots` draws six figures into `docs/figures/` (PNG and PDF) from `docs/final-results-runs.jsonl` and the Cost and ablation tables: time vs the real strategy per system, places ahead/level/behind, a race x system heatmap, multi vs single paired, cost vs median time, and the ablations. Times use only runs with the real strategy's lap count and drop `rule_broken` runs, like the harness. One fixed colour per system (dataviz reference palette, slots 1-4, CVD-checked), systems named on every axis; faster/slower on a blue/grey/red diverging scale.

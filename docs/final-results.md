@@ -98,6 +98,19 @@ Mean place change:
   stint fix in #41. In one run, the Strategist planned hard tyres in a race where nobody ran them; that's
   fixed (`e636c22`), and the run was redone.
 
+## Figures
+
+Made by `python -m eval.plots` from the rows above and the Cost and ablation tables (`docs/figures/`, PNG and PDF):
+
+| Figure | Shows |
+|---|---|
+| ![](figures/time_vs_real.png) | Every timed run's race time against the real strategy, per system, with median and interquartile range. |
+| ![](figures/places.png) | Share of runs finishing ahead of, level with, or behind the real strategy. |
+| ![](figures/race_heatmap.png) | Median time against the real strategy per race: Monza (red flag) costs everyone. |
+| ![](figures/paired.png) | Multi-agent against single agent on the same race, driver and seed. |
+| ![](figures/cost.png) | LLM cost per run against median time; the baselines cost nothing. |
+| ![](figures/ablation.png) | Event routing, fixed routing and code mode (8 pairs, seed 0) and their tokens. |
+
 ## Caveats
 
 - **Only 3 seeds.** The seed varies the simulator's noise, not the LLM, so the run-to-run variation of the
