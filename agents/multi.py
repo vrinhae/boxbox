@@ -44,6 +44,7 @@ UNDERCUT_GAP_S = 1.5   # a car this close ahead or behind is in undercut range..
 UNDERCUT_CLEAR_S = 2.5  # ...and it only counts as news if the gap was above this before (gaps wobble)
 UNDERCUT_COOLDOWN = 5   # laps before another undercut-range alert on the same side (passing traffic)
 MAX_SEND_BACK = 2
+EARLY_STOP_SHARE = 0.15  # a green-flag stop before this share of the race needs damage, a cliff or SC/VSC
 NEUTRAL = (TrackStatus.SC, TrackStatus.VSC, TrackStatus.RED)
 
 JSON_ONLY = "Reply with only a JSON object, no other text."
@@ -56,10 +57,11 @@ TELEMETRY = (
     "flags, a yellow) and checks for a cliff on clean-air laps only: those slow laps are not the tyres, "
     "and cliff null means it can't tell yet. A cliff is clean-air pace falling away; "
     "a slow clean-air lap with no listed reason can be the tyres, damage or a mistake, so check whether "
-    "the pace comes back before calling it a cliff. "
+    "the pace comes back before calling it a cliff. If stint_pace can't fit wear yet (too few clean laps), "
+    "don't guess the tyre life: say laps_left_on_set null. "
     "If the briefing gives the weather, use it: a hotter track wears tyres faster (softs most), so harder compounds go further; a cooling track lets softs last longer. " + JSON_ONLY +
     ' Format: {"wear_s_per_lap": number, "confidence": "low"|"medium"|"high", "cliff": true|false, '
-    '"laps_left_on_set": integer estimate before the set is worth changing, "summary": "one sentence"}'
+    '"laps_left_on_set": integer estimate before the set is worth changing, or null if not measurable yet, "summary": "one sentence"}'
 )
 RIVALS = (
     "You are the Rival Modeler on an F1 pit wall. For the cars near us, estimate the chance each pits "
@@ -91,7 +93,8 @@ ENGINEER = (
     "You are the Race Engineer, in charge of the pit wall. The Strategist proposes Plan A; you check it "
     "against the specialists' reports and make the final call for this lap. If something doesn't add up, "
     "send it back with one specific question (you can do this at most twice). Box means pit at the end "
-    "of the next lap. A stop under a safety car or VSC is cheaper, not free (about 11-13 s): don't box for "
+    "of the next lap. A low-confidence or unmeasured estimate (a tyre life guessed before there are clean laps) "
+    "is not a reason to move plan_search's stop timing. A stop under a safety car or VSC is cheaper, not free (about 11-13 s): don't box for "
     "one on tyres less than about 10 laps old unless they're damaged or the plan needs that stop. If plan_search says 'too_close_to_call', the stop cost is only assumed and the extra stop's gain is within its error: take the plan with fewer stops, under a safety car or VSC too. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
     "and the two-compound rule is met. A tyre cliff is a reason to look again, not to box: near the "
     "flag or on a small loss it's faster to ride it out. plan_search already includes the cliff's loss, so "
@@ -392,6 +395,9 @@ class MultiAgent:
         reason = str(verdict.get("reason") or "")[:300]
         allowed = {r.compound.value for r in snap.history if r.compound in DRY}
         due = self.plan.due(snap.lap) if self.plan else None
+        early = None if emergency else self._too_early(snap)
+        if early and (str(verdict.get("action", "")).lower() == "box" or (due and ("error" in verdict or not verdict))):
+            return Decision(reason=f"Box called ({reason or 'Plan A'}), but {early}: staying out")
         if str(verdict.get("action", "")).lower() == "box" and not due and not emergency and not agreed:
             # Plan A has no stop here and nothing forces one, and the Strategist didn't revise
             # it when asked (see decide): a stop costs ~22 s, so stay out.
@@ -411,6 +417,16 @@ class MultiAgent:
                 self._take_stop(snap.lap + 1, planned=True)
                 return Decision(box=True, compound=_seen_compound(due["compound"], snap), reason="Plan A (no usable engineer reply)")
         return Decision(reason=reason or "Race Engineer: stay out")
+
+    def _too_early(self, snap: LapSnapshot) -> str | None:
+        """A green-flag stop in the first EARLY_STOP_SHARE of the race needs a forcing reason: damage
+        (a pace drop), a cliff, an SC/VSC/red flag or the tyre rule, all checked as emergencies.
+        Real teams made 5 of 191 green-flag stops that early in our races (a wet start, damage)."""
+        status, total = getattr(snap, "track_status", None), getattr(snap, "total_laps", None)
+        if status is None or total is None or status in NEUTRAL or snap.lap + 1 >= EARLY_STOP_SHARE * total:
+            return None
+        return (f"lap {snap.lap + 1} is in the first {EARLY_STOP_SHARE:.0%} of the race and nothing forces a stop "
+                "(no damage, cliff or SC/VSC): healthy tyres don't come off this early")
 
     def _take_stop(self, in_lap: int, *, planned: bool) -> None:
         """Remove the stop from Plan A; an unplanned one makes the next routed lap replan."""

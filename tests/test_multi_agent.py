@@ -335,3 +335,19 @@ def test_engineer_box_on_a_planned_tyre_nobody_has_run_still_stops_legally():
     d = agent._final(snap, {"action": "box", "reason": "box now"})
     assert d.box and d.compound == "SOFT"
     assert agent.plan.stops == []                     # the planned stop counts as taken
+
+
+def test_no_green_flag_stop_in_the_first_laps_without_a_reason():
+    """Budapest 2026: the agents talked themselves into boxing LEC's healthy softs on lap 9 (a tyre
+    life the Telemetry Analyst guessed with no clean laps). Real teams made 5 of 191 green-flag
+    stops in the first 15% of our races (a wet start, damage), so that needs a forcing reason."""
+    from data.state import get_state
+    from agents.multi import MultiAgent
+    ma = MultiAgent.__new__(MultiAgent)
+    early = get_state("2026_budapest", 8, "LEC")
+    assert ma._too_early(early)
+    assert ma._too_early(get_state("2026_budapest", 15, "LEC")) is None
+    ma.plan = None
+    call = {"verdict": "accept", "action": "box", "compound": "MEDIUM", "reason": "x"}
+    assert not ma._final(early, call, emergency=None, agreed=True).box          # blocked
+    assert ma._final(early, call, emergency="pace drop: possible damage", agreed=True).box   # damage may
