@@ -83,7 +83,8 @@ def test_car_still_in_the_pit_lane_has_no_gap_rather_than_a_stale_one():
     # A car that was ahead hasn't finished this lap yet (e.g. a long pit stop): it now runs
     # behind us, and its last crossing must not show up as a negative gap or a tiny gap to the leader.
     laps, rc, meta = race()
-    sim = RaceSim(fit_race_model(laps, meta), laps, "AAA", reactive_rivals=False)
+    # Model laps: AAA really leads this fixture, and the test needs a car ahead of it.
+    sim = RaceSim(fit_race_model(laps, meta), laps, "AAA", reactive_rivals=False, real_laps=False)
     for _ in range(4):
         sim.step()
     field = sim.field_laps()

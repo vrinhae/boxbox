@@ -26,7 +26,10 @@ are in [docs/PLAN.md](docs/PLAN.md).
 ```
 
 Each lap, the system under test gets a snapshot and answers "stay out" or "box, onto X". The simulator
-runs the lap with that call. It models:
+runs the lap with that call. Our car drives its own real laps, and the model changes them only where our
+strategy differs from the real one (different tyres, different stops). So replaying the team's real
+strategy reproduces the real race (`python -m sim.validate <race_id>`), and a different strategy only
+takes the difference from the model. The model covers:
 - tyre wear, fuel load and pit loss
 - traffic and passing
 - safety cars and penalties

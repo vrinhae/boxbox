@@ -48,8 +48,9 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
         weather = read_weather(race_id)
     model = fit_race_model(laps, meta, rc)
     penalties = time_penalties(rc)
+    # The real team's stops: the rivals' real laps already hold how they reacted to them.
     sim = RaceSim(model, laps, driver, penalties=penalties, traffic=traffic,
-                  reactive_rivals=reactive_rivals, seed=seed)
+                  reactive_rivals=reactive_rivals and system.name != "real", seed=seed)
     run_id = run_id or run_id_for(race_id, driver, system.name, seed)
     log = dict(run_id=run_id, log_dir=log_dir)
     (Path(log_dir) / f"{run_id}.jsonl").unlink(missing_ok=True)   # a rerun replaces the old log
