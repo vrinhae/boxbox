@@ -30,3 +30,34 @@ def test_monza_red_flag_now_fits_hards_to_the_flag():
     snap = get_state("2026_monza", 3, "NOR")
     assert best_plans(snap, fit_pace(snap))[0][1] == [(4, "HARD")]
     assert best_plans(snap, fit_pace(snap, track_priors=False))[0][1][0] == (4, "SOFT")
+
+
+def test_vsc_stop_within_the_assumed_stop_costs_error_is_too_close_to_call():
+    """Monza 2026, lap 27, VSC: nearly every stop so far was under the red flag, so the stop cost is
+    still last year's 24.5 s (really ~32 s). A lap-28 medium stop looked 2.2 s faster than staying
+    out, within the ±3.7 s its VSC cost could be off by: stay out (the real team did)."""
+    from data.state import get_state
+    from tools.strategy import best_plans, cautious_pick, plan_search
+    from dataclasses import replace
+
+    from data.schema import TrackStatus
+    snap = replace(get_state("2026_monza", 27, "NOR"), track_status=TrackStatus.VSC)   # the mid-lap VSC call
+    model = fit_pace(snap)
+    assert not model.pit_loss_measured
+    ranked = best_plans(snap, model, top=60)
+    assert ranked[0][1][:1] == [(28, "MEDIUM")]              # the VSC stop looks fastest...
+    assert cautious_pick(snap, model, ranked)[1] == []       # ...but not by enough: stay out
+    out = plan_search(snap)
+    assert isinstance(out["stop_cost_measured"], str) and out["too_close_to_call"]
+
+
+def test_a_measured_stop_cost_has_no_error_band():
+    from tools.strategy import PaceModel, stop_cost_error
+
+    class Snap:
+        lap, track_status = 10, type("S", (), {"value": "GREEN"})()
+    m = PaceModel(50, {"X": 90.0}, PRIOR["offset"], PRIOR["wear"], 0.05, 22.0, 100, {}, "high",
+                  pit_loss_measured=True)
+    assert stop_cost_error(Snap, m, [(20, "HARD")]) == 0.0
+    m2 = PaceModel(50, {"X": 90.0}, PRIOR["offset"], PRIOR["wear"], 0.05, 22.0, 100, {}, "high")
+    assert stop_cost_error(Snap, m2, [(20, "HARD"), (35, "SOFT")]) == 2 * 0.25 * 22.0

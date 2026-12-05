@@ -92,7 +92,7 @@ ENGINEER = (
     "against the specialists' reports and make the final call for this lap. If something doesn't add up, "
     "send it back with one specific question (you can do this at most twice). Box means pit at the end "
     "of the next lap. A stop under a safety car or VSC is cheaper, not free (about 11-13 s): don't box for "
-    "one on tyres less than about 10 laps old unless they're damaged or the plan needs that stop. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
+    "one on tyres less than about 10 laps old unless they're damaged or the plan needs that stop. If plan_search says 'too_close_to_call', the stop cost is only assumed and the extra stop's gain is within its error: take the plan with fewer stops, under a safety car or VSC too. Under a red flag a tyre change is free: box unless our tyres already reach the flag "
     "and the two-compound rule is met. A tyre cliff is a reason to look again, not to box: near the "
     "flag or on a small loss it's faster to ride it out. plan_search already includes the cliff's loss, so "
     "box for one only if the Strategist's plan, checked against plan_search, has the stop. " + JSON_ONLY +
@@ -116,7 +116,7 @@ ROLE_TOOLS = {
                        "keep a green-flag stop only if plan_search shows it at least 10 s faster than the plan "
                        "with one stop fewer, or the tyres can't reach the flag. Check each plan's after_first_stop: "
                        "rejoining stuck behind a car we can't pass costs time every lap until we get by, and moving "
-                       "the stop a lap or two (or another compound) can avoid it. If stuck_now says we're losing time "
+                       "the stop a lap or two (or another compound) can avoid it. Until this race has shown two green-flag stops, the stop cost is assumed (stop_cost_measured says by how much it could be off): if plan_search says too_close_to_call, take the plan with fewer stops, under a safety car or VSC too. If stuck_now says we're losing time "
                        "behind a car, a stop into clean air pays only if that loss times the laps left is more than "
                        "plan_search's extra time for the stop (being stuck often ends on its own). pit_loss_seen, stint_pace and "
                        "rival_summary are there too."),

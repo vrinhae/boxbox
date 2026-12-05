@@ -146,6 +146,9 @@ TOOL_SPECS += [
                 "after_first_stop says who we'd rejoin behind and whether we'd likely be stuck there (within "
                 "1.5 s of a car on our lap we're not fast enough to pass, by passing_here: how hard passing has "
                 "been in this race); stuck_now says if we're stuck behind a car now and what it costs per lap. "
+                "Until two green-flag stops have been seen the stop cost is assumed (stop_cost_measured says by how "
+                "much it could be off), and too_close_to_call names a plan with fewer stops when the fastest beats "
+                "it by less than that error. "
                 "Doesn't model rivals, undercuts, later traffic or future safety cars: check those with simulate."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
