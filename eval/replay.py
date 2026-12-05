@@ -6,6 +6,11 @@ Each lap N (from 1 to the second-last):
     snapshot at the end of lap N  ->  system.decide(snapshot)  ->  RaceSim.step(...)
 "box" at the end of lap N makes lap N+1 the in-lap, so the new tyres start on lap N+2.
 
+Mid-lap calls: real teams react to a safety car or VSC called partway round the lap. If race
+control deploys one during lap N+1 before the ego reaches the pit entry, and the system said
+stay at the end of lap N, it's asked again with the same snapshot plus that message (nothing
+else it couldn't have known yet). "box" then makes lap N+1 the in-lap, under the SC/VSC.
+
 A system is anything with a `name` and `decide(snapshot) -> Decision`. It only ever
 gets the LapSnapshot (CLAUDE.md core rule); the simulator and its model are the world
 and stay in here. Every lap logs a `decision` and a `lap_state` event to
@@ -17,19 +22,43 @@ Shared with Aidan's eval harness (#28): eval/run.py should call replay().
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib
 from pathlib import Path
 
 import pandas as pd
 
 from data.loader import read_race, read_weather  # noqa: F401  (read_weather re-exported)
-from data.schema import LapSnapshot
+from data.schema import LapSnapshot, RaceControlMessage, TrackStatus
 from eval.decision import Decision, System
 from data.state import build_snapshot
 from sim.model import fit_race_model
 from sim.penalties import assign, time_penalties
 from sim.simulate import RaceSim, real_strategy, stop_laps
 from tools.jsonl_log import log_event
+
+
+PIT_ENTRY_SHARE = 0.85   # a call later than this share of the lap is too late to make the pit entry
+DEPLOYED = {"VSC DEPLOYED": TrackStatus.VSC, "SAFETY CAR DEPLOYED": TrackStatus.SC}
+
+
+def mid_lap_call(sim: RaceSim, rc: pd.DataFrame, snap: LapSnapshot) -> tuple[TrackStatus, str] | None:
+    """A safety car or VSC that race control deploys during the ego's coming lap, early enough to
+    box at the end of it: (status, message), or None. Uses only the message's time, which is when
+    the pit wall would hear it."""
+    if snap.track_status in (TrackStatus.SC, TrackStatus.VSC, TrackStatus.RED):
+        return None                      # already known at the line: the normal call handles it
+    field = sim.field_laps()
+    mine = field[(field["driver"] == snap.ego_driver) & (field["lap"] == snap.lap)]
+    if mine.empty or pd.isna(mine["lap_time"].iloc[0]):
+        return None
+    start, length = float(mine["lap_end"].iloc[0]), float(mine["lap_time"].iloc[0])
+    calls = rc[(rc["category"] == "SafetyCar") & (rc["time"] > start) & (rc["time"] < start + PIT_ENTRY_SHARE * length)]
+    for m in calls.itertuples():
+        status = DEPLOYED.get(str(m.message).split(" - ")[0].strip())
+        if status:
+            return status, str(m.message)
+    return None
 
 
 def run_id_for(race_id: str, driver: str, system: str, seed: int = 0) -> str:
@@ -77,6 +106,22 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
         log_event(race_id, sim.lap, "decision", system=system.name, action="box" if box else "stay",
                   compound=decision.compound if box else None, start_age=decision.start_age if box else None,
                   reason=reason, **log)
+        call = None if box or system.name == "real" or sim.lap + 1 >= sim.total else mid_lap_call(sim, rc, snap)
+        if call:                                  # SC/VSC called partway round the coming lap: ask again
+            status, message = call
+            mid = dataclasses.replace(snap, track_status=status, race_control=snap.race_control + (
+                RaceControlMessage(lap=snap.lap, category="SafetyCar", message=message),))
+            again = system.decide(mid)
+            if not isinstance(again, Decision):
+                raise TypeError(f"{system.name}.decide must return a Decision, got {type(again).__name__}")
+            if again.box and again.compound not in model.wear:
+                raise ValueError(f"{system.name} asked for {again.compound}; this race has {sorted(model.wear)}")
+            if again.box:
+                decision, box, reason = again, True, again.reason
+            log_event(race_id, sim.lap, "decision", system=system.name, action="box" if again.box else "stay",
+                      compound=again.compound if again.box else None,
+                      start_age=again.start_age if again.box else None, mid_lap=status.value,
+                      reason=f"{message} during lap {sim.lap + 1}: {again.reason}", **log)
         sim.step(pit=box, compound=decision.compound, start_age=max(0, int(decision.start_age)))
         snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver, weather)
         _log_state(snap, race_id, sim.covers[covers_logged:], **log)

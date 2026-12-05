@@ -161,19 +161,48 @@ def test_rule_based_runs_a_legal_race(tmp_path):
         assert me["pit_stops"] == len(r["stops"])
 
 
-def test_rule_based_boxes_under_safety_car_on_old_tyres(tmp_path):
+def _sc_race(share):
+    """Synthetic race with an SC on laps 15-16, deployed `share` of the way round CCC's lap 15."""
     laps, meta = synthetic_race(sc_laps=(15, 16))
-    # Snapshots read track status from race control, so the SC needs its messages (as real races have).
-    deployed = laps.loc[laps.lap == 14, "lap_end"].max() + 1.0       # everyone is on lap 15
+    me = laps[(laps.driver == "CCC") & (laps.lap == 15)].iloc[0]
+    deployed = me.lap_start + share * me.lap_time
     cleared = laps.loc[laps.lap == 16, "lap_end"].max()
+    # Snapshots read track status from race control, so the SC needs its messages (as real races have).
     rc = pd.DataFrame([
         dict(lap=15, time=deployed, category="SafetyCar", flag=None, scope="Track", sector=None, driver=None,
              message="SAFETY CAR DEPLOYED"),
         dict(lap=16, time=cleared, category="Flag", flag="CLEAR", scope="Track", sector=None, driver=None,
              message="TRACK CLEAR"),
     ], columns=RC_COLS)
-    r = replay("synthetic", "CCC", RuleBased(), data=(laps, rc, meta), log_dir=tmp_path)
-    assert r["stops"][0] == 16                                   # decided at the end of SC lap 15
+    return laps, rc, meta
+
+
+def test_safety_car_called_before_the_pit_entry_is_answered_the_same_lap(tmp_path):
+    r = replay("synthetic", "CCC", RuleBased(), data=_sc_race(0.3), log_dir=tmp_path)
+    assert r["stops"][0] == 15                                   # pinged mid-lap 15, boxed that lap
+    mid = [e for e in read_events(tmp_path / f"{r['run_id']}.jsonl") if e.get("mid_lap")]
+    assert [(e["lap"], e["action"], e["mid_lap"]) for e in mid] == [(14, "box", "SC")]
+
+
+def test_safety_car_called_past_the_pit_entry_waits_for_the_next_lap(tmp_path):
+    r = replay("synthetic", "CCC", RuleBased(), data=_sc_race(0.95), log_dir=tmp_path)
+    assert r["stops"][0] == 16                                   # too late for lap 15: decided at its end
+    # No ping during lap 15 (it would be logged on lap 14). The simulated lap 15 can end a little
+    # before the real one, so the call may land early in lap 16 and be answered there: still in-lap 16.
+    assert not [e for e in read_events(tmp_path / f"{r['run_id']}.jsonl") if e.get("mid_lap") and e["lap"] == 14]
+
+
+def test_mid_lap_call_never_shows_the_coming_lap(tmp_path):
+    class Spy(RuleBased):
+        seen = []
+
+        def decide(self, snap):
+            self.seen.append(snap)
+            return super().decide(snap)
+    spy = Spy()
+    replay("synthetic", "CCC", spy, data=_sc_race(0.3), log_dir=tmp_path)
+    mid = [s for s in spy.seen if s.lap == 14 and s.track_status.value == "SC"]
+    assert mid and max(r.lap for r in mid[0].history) == 14       # only laps up to 14, plus the SC message
 
 
 def test_rule_based_two_compound_rule():
