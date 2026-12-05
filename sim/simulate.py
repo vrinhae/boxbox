@@ -1,5 +1,23 @@
 """The race "world": one simulated driver (the ego) inside the real race around them.
 
+The ego drives its own real laps too, adjusted by the model only where its strategy differs
+(real_laps=True, the default):
+
+    ego lap = real lap - (model tyre time + pit loss + penalty in the real lap)
+                       + (model tyre time + pit loss + penalty for our strategy)
+
+So the real strategy replays the real race exactly, and a different strategy only takes the
+difference from the model, not every lap. The real lap keeps everything the model can't see:
+the driver's real pace that day, traffic, mistakes, how the restart really went. Under an SC,
+VSC or red flag the tyre term is left out (pace is set by the field, not the tyres). Where the
+ego is no longer where it really was on track (a different set of cars ahead as the lap starts),
+neutralised laps fall back to the follow-the-car-ahead model below; green laps keep the real
+lap, less the traffic in it: on a real lap spent behind a car (within REAL_TRAFFIC_GAP of it at the
+start or the end), passing one, or with one close behind (within REAL_DEFEND_GAP at both ends),
+the time it ran slower than the driver's own clean laps around it is removed, since the ego isn't in that
+traffic; the cars it does meet cost time through the traffic model below. Laps with no real lap (a lapped car's missing last lap, a tyre the model can't price) use
+the model, with LAP_NOISE. real_laps=False is the old simulator: every ego lap from the model.
+
 Every other car replays its real laps, with two exceptions:
 - Traffic: the ego can't drive through cars. If it catches a car on the same lap,
   it gets past with the track's pass chance for its pace advantage (fitted from
@@ -20,6 +38,10 @@ A real stop at the end of lap 1 (lap 1 is always replayed from real data) carrie
 over: the ego starts lap 2 on the tyres it really fitted, unless a strategy says
 otherwise.
 
+While the ego is where it really was on track, traffic uses what really happened on that lap:
+a car the real driver got past costs nothing more (the pass is in the real lap), and a car they
+stayed behind is followed at the real gap, not MIN_GAP.
+
 Not modelled: the ego holding rivals up, being lapped, damage, retirements.
 
 Step by step, as the replay loop uses it:
@@ -38,7 +60,7 @@ import numpy as np
 import pandas as pd
 
 from sim.model import RaceModel
-from sim.penalties import Penalty
+from sim.penalties import Penalty, assign
 
 NEUTRAL = {"SC", "VSC", "RED"}
 # Share of the green-flag pit loss a stop costs under each neutralisation.
@@ -61,7 +83,11 @@ SLOW_FIELD = 1.10
 CRAWLING = 1.50
 SEVERITY = {"RED": 4, "SC": 3, "VSC": 2, "YELLOW": 1, "GREEN": 0}
 
+EPS = 1e-6             # s: float tolerance when the ego's lap is exactly its real one
 LAP_NOISE = 0.3        # s: sd of the ego's lap-to-lap variation on green laps (real laps jump around too)
+REAL_TRAFFIC_GAP = 1.5  # s: a real lap starting this close behind a car (and ending behind it) was in its air
+REAL_DEFEND_GAP = 1.0   # s: a real lap with a car this close behind at both ends was spent defending
+REAL_CLEAN_WINDOW = 5   # laps: the driver's clean pace around a traffic lap, from its clean laps this close
 
 COVER_GAP = 3.0        # s: rivals this close ahead consider covering an ego stop
 COVER_WINDOW = 8       # laps: only if their own next stop is at most this far off
@@ -118,7 +144,8 @@ class RaceSim:
 
     def __init__(self, model: RaceModel, laps: pd.DataFrame, driver: str, *,
                  penalties: list[Penalty] = (), traffic: bool = True,
-                 reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE):
+                 reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE,
+                 real_laps: bool = True):
         if driver not in model.base:
             ran = int((laps["driver"] == driver).sum())
             raise ValueError(f"{driver} has no fitted pace in {model.race_id} ({ran} laps in the data, no clean "
@@ -152,6 +179,21 @@ class RaceSim:
         self.numbers = (laps.drop_duplicates("driver").set_index("driver")["driver_number"].to_dict()
                         if "driver_number" in laps else {})
         self.covers: list[dict] = []     # rival reactions, for logs and the viewer
+        self.r_end_real = self.r_end.copy()   # before any cover: where the cars really were
+
+        # The ego's own real laps; row i is lap i + 1 (NaN after a real retirement).
+        self.real_laps = real_laps
+        mine = laps[laps["driver"] == driver].set_index("lap").reindex(range(1, self.total + 1))
+        self.e_time = mine["lap_time"].to_numpy(float, copy=True)
+        self.e_end = mine["lap_end"].to_numpy(float, copy=True)
+        gaps = np.isnan(self.e_time[1:])            # a lap with an end but no time (Zandvoort 2026 LIN, lap 4)
+        self.e_time[1:][gaps] = np.diff(self.e_end)[gaps]
+        self.e_comp = mine["compound"].to_numpy(object, copy=True)
+        self.e_age = mine["tyre_age"].to_numpy(float, copy=True)
+        self.e_status = np.array([s if isinstance(s, str) else "GREEN" for s in mine["track_status"]], object)
+        self.e_part = self._real_parts(mine["stint"].to_numpy(float))
+        self.e_stint = mine["stint"].to_numpy(float, copy=True)
+        self.e_traffic = self._real_traffic() if real_laps else np.zeros(self.total)
 
         first = laps[(laps["driver"] == driver) & (laps["lap"] == 1)].iloc[0]
         self.lap = 1
@@ -171,7 +213,7 @@ class RaceSim:
         self.rows = [dict(lap=1, lap_time=float(first["lap_time"]), lap_end=self.clock, compound=self.compound,
                           tyre_age=self.age, stint=self.stint, pit_in=bool(first["pit_in"]),
                           pit_out=bool(first["pit_out"]), status=first["track_status"], penalty=0.0,
-                          traffic=0.0, real=True)]
+                          traffic=0.0, real=True, from_real=True)]
 
     # ---- one lap ---------------------------------------------------------------
     def step(self, pit: bool = False, compound: str | None = None, start_age: int = 0) -> dict:
@@ -186,7 +228,8 @@ class RaceSim:
         lap, m = self.lap + 1, self.model
         pit = pit and lap < self.total            # no stop on the last lap
         out = self._next_tyres is not None
-        status = self._status_for(lap)
+        like = self._like_real(lap)
+        status = self.e_status[lap - 1] if like else self._status_for(lap)
 
         # Red flag: the field is already in the pit lane for the stoppage, so a stop called now is a
         # free tyre change before the restart (new tyres from this lap, no in- or out-lap). Calling
@@ -201,7 +244,12 @@ class RaceSim:
             self._next_tyres = None
         self.age += 1
         neutral = status in NEUTRAL or lap in self.slow
-        if neutral:   # without traffic the ego is alone on track: just the field's pace
+        real = self._from_real(lap, neutral) if self.real_laps else None
+        if real is not None and not like and not neutral:
+            real -= self.e_traffic[lap - 1]   # the real traffic isn't where the ego is now
+        if real is not None and (like or not neutral):
+            t = real
+        elif neutral:   # without traffic the ego is alone on track: just the field's pace
             t = self._neutral_time(lap, status) if self.traffic else float(self.neutral_time[lap])
             # Catching the queue can't be quicker than a racing lap.
             t = max(t, m.lap_time(self.driver, self.compound, self.age, lap))
@@ -224,16 +272,17 @@ class RaceSim:
         start_clock = self.clock
         held = 0.0
         if neutral and self.traffic:
-            end = max(self.clock + t, self._no_passing(lap))
+            end = max(self.clock + t, self._no_passing(lap, status, like))
             held, t = end - (self.clock + t), end - self.clock
         elif self.traffic:
-            end = self._traffic(lap, self.clock + t, status)
+            end = self._traffic(lap, self.clock + t, status, like)
             held = end - (self.clock + t)
             t = end - self.clock
 
         self.clock += t
         row = dict(lap=lap, lap_time=t, lap_end=self.clock, compound=self.compound, tyre_age=self.age,
-                   stint=self.stint, pit_in=pit, pit_out=out, status=status, penalty=pen, traffic=held, real=False)
+                   stint=self.stint, pit_in=pit, pit_out=out, status=status, penalty=pen, traffic=held, real=False,
+                   from_real=real is not None and (like or not neutral))
         self.rows.append(row)
         self.lap = lap
         if pit:
@@ -242,6 +291,91 @@ class RaceSim:
                 self._covers(lap, start_clock)
         self.pending_penalty = self._unserved()
         return row
+
+    # ---- the ego's real laps ------------------------------------------------------
+    def _tyre(self, compound: str, age: float) -> float:
+        return self.model.offset[compound] + self.model.wear[compound] * age
+
+    def _real_parts(self, stint: np.ndarray) -> np.ndarray:
+        """Per real lap, the seconds of pit loss (as the model prices it) and served penalty in
+        it: the parts a different strategy replaces. Stops are tyre changes (a new stint). A
+        change under a red flag is free and serves no penalty, as in step()."""
+        m, part = self.model, np.zeros(self.total)
+        ins = [i + 1 for i in range(self.total - 1)
+               if not np.isnan(stint[i]) and not np.isnan(stint[i + 1]) and stint[i + 1] != stint[i]]
+        red = {lap for lap in ins if self.e_status[lap - 1] == "RED"}
+        served, _ = assign(self.penalties, self.driver, [lap for lap in ins if lap not in red])
+        for lap in ins:
+            i = lap - 1
+            if lap not in red:
+                part[i] += m.pit_loss * NEUTRAL_PIT_FACTOR.get(self.e_status[i], 1.0) * m.pit_in_share
+                part[i + 1] += m.pit_loss * NEUTRAL_PIT_FACTOR.get(self.e_status[i + 1], 1.0) * (1 - m.pit_in_share)
+            part[i + 1] += served.get(lap, 0.0)
+        return part
+
+    def _real_traffic(self) -> np.ndarray:
+        """Per real green lap, seconds the real car lost to traffic: on a lap spent behind a car on
+        the same lap and within REAL_TRAFFIC_GAP of it at the start or the end, passing a car that
+        started within that gap ahead, or with a car within REAL_DEFEND_GAP behind at both ends,
+        the time over the driver's own clean pace then (the median of its traffic-free green laps
+        within REAL_CLEAN_WINDOW laps on the same tyres), 0 if none. On the cars' real lap ends."""
+        n = self.total
+        usable = np.zeros(n, bool)
+        busy = np.zeros(n, bool)
+        for lap in range(2, n + 1):
+            i, j = lap - 1, lap - 2
+            if (np.isnan(self.e_end[j]) or np.isnan(self.e_end[i]) or self.e_status[i] != "GREEN"
+                    or lap in self.slow or self.e_part[i] or self.e_part[j]):
+                continue
+            usable[i] = True
+            before = self.e_end[j] - self.r_end_real[j]        # > 0: that car started the lap ahead
+            after = self.e_end[i] - self.r_end_real[i]
+            ok = ~np.isnan(before) & ~np.isnan(after)
+            # behind the same car all lap and within the gap at the start or the end (stuck or closing in)
+            behind = ok & (before > 0) & (after > 0) & (np.minimum(before, after) <= REAL_TRAFFIC_GAP)
+            passing = ok & (before > 0) & (before <= REAL_TRAFFIC_GAP) & (after < 0)
+            defend = ok & (before < 0) & (before >= -REAL_DEFEND_GAP) & (after < 0) & (after >= -REAL_DEFEND_GAP)
+            busy[i] = bool(behind.any() or passing.any() or defend.any())
+        out = np.zeros(n)
+        for i in np.flatnonzero(busy):
+            near = [k for k in range(max(0, i - REAL_CLEAN_WINDOW), min(n, i + REAL_CLEAN_WINDOW + 1))
+                    if usable[k] and not busy[k] and self.e_stint[k] == self.e_stint[i]]
+            if len(near) >= 3:
+                out[i] = max(0.0, float(self.e_time[i] - np.median(self.e_time[near])))
+        return out
+
+    def _from_real(self, lap: int, neutral: bool) -> float | None:
+        """This lap's time from the ego's real lap, before our strategy's pit loss and penalty.
+        None if there's no real lap or the model can't price the tyre difference."""
+        i = lap - 1
+        if np.isnan(self.e_time[i]):
+            return None
+        t = self.e_time[i] - self.e_part[i]
+        comp, age = self.e_comp[i], self.e_age[i]
+        if neutral or (comp == self.compound and age == self.age):
+            return float(t)
+        if comp not in self.model.wear or self.compound not in self.model.wear or np.isnan(age):
+            return None
+        return float(t + self._tyre(self.compound, self.age) - self._tyre(comp, age))
+
+    def _like_real(self, lap: int) -> bool:
+        """Is the ego where it really was on track as this lap starts: the same cars ahead?"""
+        j = lap - 2
+        if not self.real_laps or np.isnan(self.e_end[j]) or np.isnan(self.e_time[lap - 1]):
+            return False
+        return bool(np.array_equal(self.r_end[j] < self.clock, self.r_end_real[j] < self.e_end[j]))
+
+    def _gap_to_keep(self, i: int, car_end: float, end: float, like: bool) -> float | None:
+        """How close behind a car (ending its lap at car_end) the ego can finish lap i + 1. None:
+        no limit, because the real driver got past it or level on this lap (ties happen: timing
+        is to the millisecond) and the ego is no slower, so the pass is already in the real lap.
+        Otherwise MIN_GAP, or the real gap if the real driver followed it closer than that."""
+        if not like:
+            return MIN_GAP
+        real_gap = float(self.e_end[i] - car_end)
+        if real_gap <= 0:
+            return None if end <= car_end + EPS else MIN_GAP
+        return min(MIN_GAP, real_gap)
 
     def _take_penalties(self, stop_lap: int) -> float:
         """Seconds of penalties announced before this stop's in-lap and not yet paid."""
@@ -287,15 +421,23 @@ class RaceSim:
         keep = gap if status == "VSC" else max(MIN_GAP, SC_GAP_KEEP * gap)
         return float(self.r_end[lap - 1, k] + keep - self.clock)
 
-    def _no_passing(self, lap: int) -> float:
-        """Earliest lap end that passes nobody who was ahead and stayed on track."""
-        ahead = self._ahead(lap, self._status_for(lap), skip_pitting=True)
-        return max((self.r_end[lap - 1, k] + MIN_GAP for k in ahead), default=-np.inf)
+    def _no_passing(self, lap: int, status: str, like: bool = False) -> float:
+        """Earliest lap end that passes nobody who was ahead and stayed on track. Where the ego is
+        where it really was, cars the real driver got past are passed and gaps are the real ones."""
+        i = lap - 1
+        ends = []
+        for k in self._ahead(lap, status, skip_pitting=True):
+            gap = self._gap_to_keep(i, self.r_end[i, k], self.e_end[i], like)
+            if gap is not None:
+                ends.append(self.r_end[i, k] + gap)
+        return max(ends, default=-np.inf)
 
     # ---- traffic -----------------------------------------------------------------
-    def _traffic(self, lap: int, free_end: float, status: str = "GREEN") -> float:
+    def _traffic(self, lap: int, free_end: float, status: str = "GREEN", like: bool = False) -> float:
         """Ego's lap end after dealing with cars ahead on the same lap, including cars on
-        their in- or out-lap (slow, so usually passed, but they cost a pass)."""
+        their in- or out-lap (slow, so usually passed, but they cost a pass). With `like` (the
+        ego is where it really was), a car the real driver got past this lap costs nothing more,
+        and one they stayed behind is followed at the real gap."""
         i = lap - 1
         free_time = free_end - self.clock
         ahead = self._ahead(lap, status, skip_pitting=False)
@@ -308,14 +450,17 @@ class RaceSim:
             in_part = loss * self.model.pit_in_share * self.r_pit_in[i, k]
             out_part = loss * (1 - self.model.pit_in_share) * self.r_pit_out[i, k]
             car_end = self.r_end[i, k] - in_part
-            if end >= car_end + MIN_GAP:
+            gap = self._gap_to_keep(i, car_end, end, like)
+            if gap is None:
+                continue                            # the real driver got past: it's in the real lap
+            if end >= car_end + gap - EPS:
                 break                               # doesn't catch it, nor anyone further ahead
             # Pace on track: an in- or out-lap's time includes the pit lane, which isn't speed.
             chance = self.model.pass_chance(self.r_time[i, k] - in_part - out_part - free_time)
             if _chance(self.seed, "pass", self.rivals[k], lap) < chance:
                 end += PASS_COST                    # gets past: check the next car
             else:
-                return car_end + MIN_GAP            # stuck behind it this lap
+                return car_end + gap                # stuck behind it this lap
         return end
 
     # ---- reactive rivals ---------------------------------------------------------
@@ -411,7 +556,7 @@ class RaceSim:
                 pit_in=self.r_pit_in[:, k], pit_out=self.r_pit_out[:, k],
                 track_status=self.r_status[:, k])).dropna(subset=["lap_end"]))
         ego = (self.ego_laps.rename(columns={"status": "track_status"})
-               .drop(columns=["penalty", "traffic", "real"]).assign(driver=self.driver))
+               .drop(columns=["penalty", "traffic", "real", "from_real"]).assign(driver=self.driver))
         out = pd.concat(frames + [ego], ignore_index=True)
         out = out[out["lap"] <= self.lap].copy()
         out["lap_start"] = out["lap_end"] - out["lap_time"]
@@ -440,11 +585,12 @@ class SimResult:
 
 def simulate_laps(model: RaceModel, laps: pd.DataFrame, driver: str, strategy: list[Stint], *,
                   to_lap: int | None = None, penalties: list[Penalty] = (), traffic: bool = True,
-                  reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE) -> SimResult:
+                  reactive_rivals: bool = True, seed: int = 0, lap_noise: float = LAP_NOISE,
+                  real_laps: bool = True) -> SimResult:
     """Run a whole strategy through RaceSim, from lap 2 to `to_lap` (default: the flag)."""
     to_lap = to_lap or model.total_laps
     sim = RaceSim(model, laps, driver, penalties=penalties, traffic=traffic,
-                  reactive_rivals=reactive_rivals, seed=seed, lap_noise=lap_noise)
+                  reactive_rivals=reactive_rivals, seed=seed, lap_noise=lap_noise, real_laps=real_laps)
     if strategy[0].compound != sim.compound:
         raise ValueError(f"{driver} started on {sim.compound}, strategy starts on {strategy[0].compound}")
     stops = {st.end_lap: nxt for st, nxt in zip(strategy, strategy[1:])}
