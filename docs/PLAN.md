@@ -2,6 +2,22 @@
 
 Owners: **Valarie**, **Aidan**. Update this file in the same PR as the work it describes.
 
+## In flight (2026-12-04, Valarie)
+
+Status for both of us. Delete this section when these land.
+- **Slides: keep going.** Only the numbers on the results slides might change. Use
+  `docs/final-results.md` for now; Valarie will say which numbers change, if any.
+- **Multi-agent improvements, being tested** (branch `agents/red-flag-optimiser`):
+  - the Strategist and Engineer are told a stop under a red flag is free (Monza was −19 s median);
+  - a new `plan_search` tool gives the Strategist the optimiser's full search as a starting point.
+  Checked on the 9-pair ablation set first. Only if that's a clear gain: rerun the final evaluation's
+  63 multi-agent runs and update `final-results.md`.
+  Please don't edit `agents/multi.py`, `tools/registry.py` or `tools/strategy.py` until it lands.
+- **Viewer, every driver** (branch `viz/all-drivers`, PR coming): `eval.fill_viewer` runs every
+  driver into `logs/viewer/`; drivers who retired run up to their retirement lap with "no info"
+  after; a "Run a new replay" button. The AI runs for all drivers are in progress; the logs will
+  be shared as a zip on a GitHub release (too big for the repo).
+
 ## Current week: Week 1
 
 ### Aidan: data layer
