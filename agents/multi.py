@@ -102,7 +102,10 @@ ROLE_TOOLS = {
                        "Start with plan_search: it searches every legal plan with up to two stops. Take its "
                        "fastest plan unless something it doesn't model (a rival's undercut threat, cars about to "
                        "pit, traffic) is worth more than the time difference; check that with simulate and say "
-                       "why. pit_loss_seen, stint_pace and rival_summary are there too."),
+                       "why. Its times have errors of several seconds: once the two-compound rule is met, add or "
+                       "keep a green-flag stop only if plan_search shows it at least 10 s faster than the plan "
+                       "with one stop fewer, or the tyres can't reach the flag. pit_loss_seen, stint_pace and "
+                       "rival_summary are there too."),
     },
     "code": {
         "Telemetry Analyst": (["run_python", "list_functions", "save_function", "query_laps"], ""),
