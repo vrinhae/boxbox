@@ -110,17 +110,3 @@ def test_start_clears_the_previous_runs_memory(tmp_path):
                                                          reply('{"action": "stay", "reason": "x"}'))[1]
     replay("synthetic", "BBB", agent, data=data, log_dir=tmp_path, reactive_rivals=False)
     assert "Our recent calls" not in seen[0]
-
-
-def test_single_agent_has_the_same_early_stop_guard(tmp_path):
-    """The single agent gets the multi-agent system's rules, so the comparison is fair: a green-flag
-    box on healthy tyres in the first 15% of the race is overruled."""
-    from data.state import get_state
-
-    class AlwaysBox:
-        chat = NS(completions=NS(create=lambda **kw: reply('{"action": "box", "compound": "MEDIUM", "reason": "x"}')))
-
-    agent = SingleAgent(client=AlwaysBox(), model="fake")
-    agent.start(run_id="t", log_dir=tmp_path)
-    assert not agent.decide(get_state("2026_budapest", 8, "LEC")).box
-    assert agent.decide(get_state("2026_budapest", 15, "LEC")).box

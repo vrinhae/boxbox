@@ -316,7 +316,7 @@ svg text{font-family:"JetBrains Mono",monospace;fill:var(--muted)}
           <div class="sys">
             <div class="sy"><b>Simple rules</b><span>fixed rules of thumb: tyre age, safety cars</span></div>
             <div class="sy"><b>Optimiser</b><span>searches every plan in the lap-time model, no AI</span></div>
-            <div class="sy"><b>Single AI</b><span>one agent makes every call, with the same tools</span></div>
+            <div class="sy"><b>Single AI</b><span>one agent makes every call, with the same tools (rules: slide 9)</span></div>
             <div class="sy me"><b>AI pit wall</b><span>the four agents, event routing, committed plan</span></div>
           </div>
           <div class="score panel">
@@ -337,25 +337,25 @@ svg text{font-family:"JetBrains Mono",monospace;fill:var(--muted)}
         <p class="sub">Mean race time against the real team's strategy (negative = faster), 63 runs each.</p>
         <div class="tower" id="tower"></div>
       </div>
-      <span class="foot">Head to head, the AI pit wall and the optimiser are level: 14 runs faster, 14 slower, 26 the same (p = 0.98). Lapped runs count on place only.</span>
+      <span class="foot">Head to head, the AI pit wall and the optimiser are level: 16 runs faster, 15 slower, 23 the same (p = 0.98). Lapped runs count on place only.</span>
     </section>
 
     <!-- 9 -->
     <section class="slide" aria-label="Multi vs single">
       <div class="s">
         <span class="lap"><b>LAP 9</b> / 13</span>
-        <h2 class="h">Four agents beat one agent, significantly</h2>
-        <p class="sub">Same race, driver and seed, multi-agent against single agent (54 pairs timed for both).</p>
+        <h2 class="h">Four agents beat one, and rules alone don't fix one</h2>
+        <p class="sub">Same race, driver and seed, multi-agent against single agent (53 pairs timed for both; the single agent's 4 tyre-rule breaks aren't scored).</p>
         <div style="display:grid;align-self:center">
           <div class="bigs">
-            <div class="bg"><b>−2.2 s</b><span>faster on the mean</span></div>
-            <div class="bg"><b>21 vs 10</b><span>runs faster vs slower<br><span style="color:var(--muted)">(23 the same)</span></span></div>
-            <div class="bg"><b>p = 0.02</b><span>Wilcoxon; 0.048 with each driver's seeds averaged</span></div>
+            <div class="bg"><b>−2.1 s</b><span>faster on the mean</span></div>
+            <div class="bg"><b>20 vs 12</b><span>runs faster vs slower<br><span style="color:var(--muted)">(21 the same)</span></span></div>
+            <div class="bg"><b>p = 0.036</b><span>Wilcoxon per run; 0.135 with each driver's seeds averaged (not significant)</span></div>
           </div>
           <div class="vs" id="vs"></div>
         </div>
       </div>
-      <span class="foot">The single agent is also significantly behind the optimiser (p = 0.005): the structure is what makes the LLM competitive.</span>
+      <span class="foot">Given the multi-agent rules in its prompt, the single agent got much worse: 8.5 stops a race, repeating its last call. The rules only work with a committed plan and a reviewer.</span>
     </section>
 
     <!-- 10 -->
@@ -405,7 +405,7 @@ svg text{font-family:"JetBrains Mono",monospace;fill:var(--muted)}
           </div>
         </div>
       </div>
-      <span class="foot">The tyre model is a logistic fit on tyre age, compound, laps left and safety cars, trained on the other races only. Stops 3 laps ahead are hard to call: the best model removes only about 4% of the error of always guessing the average.</span>
+      <span class="foot">The tyre model is a logistic fit on tyre age, compound, laps left, stops so far, the tyre rule and SC/VSC/red, trained on the other races only. Stops 3 laps ahead are hard to call: the best model removes only about 4% of the error of always guessing the average.</span>
     </section>
 
     <!-- 13 -->
@@ -416,7 +416,7 @@ svg text{font-family:"JetBrains Mono",monospace;fill:var(--muted)}
         <p class="sub" style="visibility:hidden">.</p>
         <div class="take">
           <div class="tk">
-            <div class="ti"><b>1</b><p><strong>Structure beats one big agent.</strong> Roles, a committed plan and a reviewer beat a single LLM, significantly (p = 0.02).</p></div>
+            <div class="ti"><b>1</b><p><strong>Structure beats one big agent.</strong> Roles, a committed plan and a reviewer beat a single LLM (p = 0.036 per run, 0.135 by driver). The same rules in one prompt made it worse.</p></div>
             <div class="ti"><b>2</b><p><strong>The agents beat the real teams on average, but only tie plain search.</strong> They start from it; their own calls win as often as they lose.</p></div>
             <div class="ti"><b>3</b><p><strong>Agents can talk each other into a mistake.</strong> A guessed number, defended by a committed plan, boxed healthy tyres. Hard rules in code stop that.</p></div>
             <div class="ti"><b>4</b><p><strong>Read the logs.</strong> Every big loss pointed to a fixable cause, in the agents or in the simulator.</p></div>
@@ -442,7 +442,7 @@ const $ = id => document.getElementById(id);
 const SYS = [
   {n: "AI pit wall", mean: -2.5, med: -0.6, place: 87, stops: 1.59, me: true},
   {n: "Optimiser", mean: -2.2, med: 0.0, place: 86, stops: 1.67},
-  {n: "Single AI", mean: 3.1, med: 0.0, place: 73, stops: 1.54},
+  {n: "Single AI", mean: -0.6, med: 0.0, place: 78, stops: 1.54},
   {n: "Simple rules", mean: 4.7, med: 3.8, place: 46, stops: 1.81},
 ];
 const mx = Math.max(...SYS.map(s => Math.abs(s.mean)));
@@ -458,7 +458,7 @@ $("tower").innerHTML = `<div class="tr hd"><span></span><span>SYSTEM</span><span
     <span class="v">${sg(s.med)}</span><span class="v">${s.place}%</span><span class="v">${s.stops.toFixed(2)}</span></div>`;
   }).join("");
 
-const VS = [["Places lost vs real (mean)", 0.05, 0.35, v => "+" + v.toFixed(2)], ["Tyre-rule breaks", 0, 4, v => String(v)], ["Cost per run", 0.088, 0.044, v => "$" + v.toFixed(3)]];
+const VS = [["Places lost vs real (mean)", 0.05, 0.20, v => "+" + v.toFixed(2)], ["Tyre-rule breaks", 0, 4, v => String(v)], ["Cost per run", 0.088, 0.044, v => "$" + v.toFixed(3)]];
 $("vs").innerHTML = VS.map(([lab, a, b, f]) => {
   const m = Math.max(a, b);
   return `<div class="vr me"><span>${lab}: <span class="us">AI pit wall</span></span><div class="track"><i style="width:${(a / m * 100).toFixed(0)}%"></i></div><span class="v">${f(a)}</span></div>` +

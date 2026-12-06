@@ -418,8 +418,7 @@ class MultiAgent:
                 return Decision(box=True, compound=_seen_compound(due["compound"], snap), reason="Plan A (no usable engineer reply)")
         return Decision(reason=reason or "Race Engineer: stay out")
 
-    @staticmethod
-    def _too_early(snap: LapSnapshot) -> str | None:
+    def _too_early(self, snap: LapSnapshot) -> str | None:
         """A green-flag stop in the first EARLY_STOP_SHARE of the race needs a forcing reason: damage
         (a pace drop), a cliff, an SC/VSC/red flag or the tyre rule, all checked as emergencies.
         Real teams made 5 of 191 green-flag stops that early in our races (a wet start, damage)."""

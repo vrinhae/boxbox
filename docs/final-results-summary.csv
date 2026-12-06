@@ -1,6 +1,7 @@
-system,timed,runs,mean,median,faster,same_or_better_place,mean_place_change,mean_stops,rule_broken
-optimiser,54,63,-2.18,0.0,0.463,0.857,0.14,1.67,0
-multi_agent,55,63,-2.47,-0.64,0.527,0.873,0.05,1.59,0
-single_agent,57,63,3.1,0.0,0.386,0.73,0.35,1.54,4
-rule_based,50,63,4.7,3.77,0.36,0.46,1.03,1.81,0
-real,63,63,0.0,0.0,0.0,1.0,0,1.67,0
+system,timed,runs,mean,median,faster,placed,same_or_better_place,mean_place_change,mean_stops,rule_broken
+multi_agent,55,63,-2.47,-0.64,0.527,63,0.873,0.05,1.59,0
+optimiser,54,63,-2.18,0.0,0.463,63,0.857,0.14,1.67,0
+single_agent,53,63,-0.62,0.0,0.415,59,0.78,0.2,1.54,4
+real,63,63,0.0,0.0,0.0,63,1.0,0.0,1.67,0
+rule_based,50,63,4.7,3.77,0.36,63,0.46,1.03,1.81,0
+single_agent_with_rules,7,63,51.46,37.71,0.0,63,0.0,6.49,8.46,0

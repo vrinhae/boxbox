@@ -12,11 +12,15 @@ Every run is scored against the **real strategy replayed through the same simula
 - **Place:** change in finishing place against the reference; negative = better.
 - **Runs whose lap count differs from the reference** (one of them lapped) are scored on place only. That's
   the gap between "runs" and "timed".
+- **Runs that broke the two-compound rule** (a disqualification in F1) are counted but scored on neither time
+  nor place, the harness rule (`eval.run.write_summary`, PLAN decision 2026-12-04).
 
 Raw rows: [final-results-runs.jsonl](final-results-runs.jsonl) (one line per run). Summary: [final-results-summary.csv](final-results-summary.csv).
 
 **Code:** branch `agents/cliff-rule` (#46).
 - The AI systems (final8) ran on `36b5c0e`.
+- The single agent with the same rules ran on `e2fd648` (results: [final-results-single-with-rules.jsonl](final-results-single-with-rules.jsonl));
+  that prompt was then taken back out (see "The single agent with the same rules").
 - The no-LLM baselines and the reference ran on `3cba494`. The only later change is in `agents/multi.py`,
   which they don't use.
 
@@ -40,20 +44,25 @@ here replaces the earlier ones. All of it is in the PLAN decisions log.
 |---|---|---|---|---|---|---|---|---|
 | **multi_agent** | 55 / 63 | **−2.5 s** | **−0.6 s** | **53%** | **87%** | **+0.05** | 1.59 | 0 |
 | optimiser (no LLM) | 54 / 63 | −2.2 s | 0.0 s | 46% | 86% | +0.14 | 1.67 | 0 |
-| single_agent | 57 / 63 | +3.1 s | 0.0 s | 39% | 73% | +0.35 | 1.54 | 4 |
+| single_agent | 53 / 63 | −0.6 s | 0.0 s | 42% | 78% (of 59) | +0.20 | 1.54 | 4 (not scored) |
 | rule_based | 50 / 63 | +4.7 s | +3.8 s | 36% | 46% | +1.03 | 1.81 | 0 |
 | real (reference) | 63 / 63 | 0 | 0 | — | 100% | 0 | 1.67 | 0 |
+| *single_agent, same rules as multi* | *7 / 63* | *+51.5 s* | *+37.7 s* | *0%* | *0%* | *+6.49* | *8.46* | *0* |
+
+The single agent is the version without the multi-agent system's rules. The last row is the same agent with
+those rules added to its prompt; see below.
 
 **Paired comparisons** (same race, driver and seed). Wilcoxon signed-rank on the time difference, ties dropped.
-The last p averages each driver's three seeds first, so the 21 pairs aren't counted three times.
+The last p averages each driver's three seeds first, so the 21 pairs aren't counted three times; the number in
+brackets is the driver pairs left once ties are dropped.
 
-| Pair | Timed for both | Mean diff | Median diff | Faster / slower / same | p (runs) | p (driver pairs) | Places ahead / behind (all 63) |
+| Pair | Timed for both | Mean diff | Median diff | Faster / slower / same | p (runs) | p (driver pairs) | Places ahead / behind |
 |---|---|---|---|---|---|---|---|
-| **multi vs single** | 54 | **−2.2 s** | 0.0 s | 21 / 10 / 23 | **0.020** | **0.048** (18) | 14 / 3 |
-| multi vs optimiser | 54 | −0.1 s | 0.0 s | 14 / 14 / 26 | 0.98 | 0.79 (18) | 6 / 1 |
-| multi vs rules | 45 | −5.6 s | −0.6 s | 25 / 13 / 7 | 0.045 | 0.24 (16) | 31 / 4 |
-| single vs optimiser | 54 | +2.1 s | 0.0 s | 5 / 15 / 34 | 0.005 | 0.010 (18) | 2 / 8 |
-| optimiser vs rules | 44 | −4.4 s | −1.7 s | 22 / 16 / 6 | 0.18 | 0.50 (15) | 31 / 9 |
+| **multi vs single** | 53 | **−2.1 s** | 0.0 s | 20 / 12 / 21 | **0.036** | 0.135 (14) | 11 / 3 (of 59) |
+| multi vs optimiser | 54 | −0.1 s | 0.0 s | 16 / 15 / 23 | 0.98 | 0.79 (13) | 6 / 1 |
+| multi vs rules | 45 | −5.6 s | −0.6 s | 25 / 13 / 7 | 0.045 | 0.24 (14) | 31 / 4 |
+| single vs optimiser | 53 | +2.0 s | 0.0 s | 8 / 14 / 31 | 0.014 | 0.052 (12) | 2 / 5 (of 59) |
+| optimiser vs rules | 44 | −4.4 s | −1.7 s | 22 / 16 / 6 | 0.18 | 0.50 (13) | 31 / 9 |
 
 ## Cost
 
@@ -63,9 +72,10 @@ Calls and tokens over all 63 runs per system, priced at GPT-6 Luna's $0.10 / $0.
 |---|---|---|---|---|---|---|
 | single_agent | 6,929 | 110 | 23.8M | 0.84M | $2.80 | $0.044 |
 | multi_agent | 10,772 | 171 | 36.3M | 3.83M | $5.55 | $0.088 |
+| single_agent, same rules | 8,507 | 135 | 21.9M | 0.26M | $2.33 | $0.037 |
 
 The multi-agent system costs about twice as much as the single agent: about 4 cents more per race, for a
-2.2 s mean gain and no broken tyre rules. Event routing keeps most laps free of agent calls.
+2.1 s mean gain on the runs both finished legally, and no broken tyre rules. Event routing keeps most laps free of agent calls.
 
 ## By race
 
@@ -79,7 +89,7 @@ Median time vs real (s):
 | Monza | 0.0 | +4.5 | 0.0 | +35.5 |
 | Spa | +2.2 | +5.1 | −0.4 | +5.1 |
 | Spielberg | −7.1 | +0.2 | +0.2 | −12.3 |
-| Zandvoort | +0.4 | +6.5 | +2.2 | +1.6 |
+| Zandvoort | +0.4 | −2.1 | +2.2 | +1.6 |
 
 Mean place change:
 
@@ -91,15 +101,15 @@ Mean place change:
 | Monza | 0.00 | +0.78 | 0.00 | +3.67 |
 | Spa | +1.11 | +1.11 | +1.00 | +1.22 |
 | Spielberg | −0.22 | +0.44 | +0.44 | −0.33 |
-| Zandvoort | +0.78 | +1.33 | +0.89 | +1.11 |
+| Zandvoort | +0.78 | +0.40 | +0.89 | +1.11 |
 
 ## Rival Modeler against real teams' stops
 
 `python -m eval.rival_score logs/`, on the 63 multi-agent runs. Each prediction is "probability this car pits
 in the next 3 laps"; rivals drive their real laps, so the outcome is a real team's stop.
 - **Predictions:** 6,754.
-- **Tyre model:** a logistic regression on tyre age, compound, laps left and stops so far, fitted leaving
-  one race out.
+- **Tyre model:** a logistic regression on tyre age, compound, laps left, stops so far, whether only one dry
+  compound has been used (the tyre rule) and SC/VSC/red, fitted leaving one race out.
 
 | Predictor | Brier (lower is better) | AUC (0.5 = guessing) |
 |---|---|---|
@@ -116,18 +126,28 @@ in the next 3 laps"; rivals drive their real laps, so the outcome is a real team
 
 ## Reading it
 
-- **The multi-agent system beats the single agent, significantly.**
-  - It's faster in 21 paired runs against 10, and finishes ahead in 14 against 3 (p = 0.02; 0.048 with seeds
-    averaged).
-  - The single agent broke the two-compound rule 4 times; the multi-agent system never did.
+- **The multi-agent system beats the single agent, but not significantly once seeds are averaged.**
+  - On the runs both finished legally it's faster in 20 against 12 and finishes ahead in 11 against 3
+    (p = 0.036 per run; 0.135 with each driver's seeds averaged, so it may not hold on new races).
+  - The single agent also broke the two-compound rule in 4 of 63 runs (a disqualification in F1); the
+    multi-agent system never did. Those runs aren't in its time or place numbers.
+- **The single agent with the same rules collapsed.** It didn't get the version-B rules above (they live in
+  the multi-agent roles), so we reran it with all of them in its prompt and the same early-stop guard. It got
+  much worse: 8.5 stops a race and 6.5 places lost on average, lapped in 56 of 63 runs.
+  - In Madrid HUL, plan_search showed no more stops was best by 16-20 s from lap 36, and it boxed on laps 37,
+    39, 41 and 43, giving its previous call's reason each time ("fresh tyres needed... undercut imminent").
+  - The rules help only with the structure around them: the committed plan and the Engineer's check are
+    what stop a stop being repeated. The headline uses the single agent without the rules, the stronger of
+    the two.
 - **The multi-agent system beats the real teams on median and mean** (−0.6 s, −2.5 s), and keeps or
   improves its place in 87% of runs.
-- **It matches the optimiser but doesn't beat it** (14 faster, 14 slower, p = 0.98).
-  - The Strategist starts from plan_search, so the two agree in 26 of 54 timed runs.
+- **It matches the optimiser but doesn't beat it** (16 faster, 15 slower, p = 0.98).
+  - The Strategist starts from plan_search, so the two finish level in 23 of 54 timed runs.
   - Where the agents depart from it (rival threats, undercut covers), they win as often as they lose: Spielberg
     PIA −4.2 and −6.4 s where the optimiser was +5.5 and +9.2 s; Marina Bay NOR +3.1 s.
-- **The single agent is significantly worse than the optimiser** (p = 0.005). The structure (a committed
-  plan, a search tool as the starting point, an engineer that checks) is what makes the LLM competitive.
+- **The single agent is worse than the optimiser** (p = 0.014 per run, 0.052 with seeds averaged), and
+  the multi-agent system matches it: the structure (a committed plan, a search tool as the starting point, an
+  engineer that checks) is what makes the LLM competitive.
 - **Spa costs every system 3–5 s on the mean,** almost all of it HAM: about +10 s in every system. That's a
   model limit, not a decision difference: the optimiser and the agents pick the same one-stop for him.
 
@@ -157,8 +177,14 @@ Each fix came from reading a losing run's log. Each one was fixed generally, not
 - **Everything is measured in our simulator.**
   - The real strategy replays exactly, but other strategies are adjusted with a fitted tyre model.
   - The tyre model can't see damage, so a real cliff stays in the real laps.
-  - Traffic for a different position comes from a model, not from what happened.
-- **Fixes found on the test races** (above).
+  - Traffic for a different position comes from a model, not from what happened. That model charges more
+    than real traffic: the real strategy run as if it were off its real position finishes +3.5 s median
+    (+5.7 s mean) behind itself. So any strategy that leaves the real position starts behind, and "beats the
+    real teams" is, if anything, an underestimate.
+- **Fixes found on the test races** (above). The agents before those fixes (version A) were not rerun on
+  the final simulator, so there's no fixed-before-results number to compare with.
+- **Last year's tyre numbers include wet races' wear.** A 2025 race with wet tyres gives no stop cost, but its
+  dry-tyre wear and offsets are still used (Spa, Silverstone). Skipping those races entirely would be cleaner.
 - **The ablations** (fixed routing, code mode with the shared function library) ran on an earlier version
   of the agents and simulator, on a 9-pair, 1-seed set: [ablation-results.md](ablation-results.md). Their
   absolute numbers aren't comparable with these.
