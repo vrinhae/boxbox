@@ -70,8 +70,12 @@ def run_id_for(race_id: str, driver: str, system: str, seed: int = 0) -> str:
 def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic: bool = True,
            reactive_rivals: bool = True, log_dir: Path | str = "logs", run_id: str | None = None,
            data: tuple[pd.DataFrame, pd.DataFrame, dict] | None = None,
-           weather: pd.DataFrame | None = None) -> dict:
-    """Run one race for one driver and system; returns the result (also logged)."""
+           weather: pd.DataFrame | None = None, retire_after: int | None = None) -> dict:
+    """Run one race for one driver and system; returns the result (also logged).
+
+    retire_after: for a driver who retired in the real race, stop after that lap. The run is
+    logged up to there with a result marked retired (no position or time): for the viewer only,
+    never scored."""
     laps, rc, meta = data if data is not None else read_race(race_id)
     if weather is None and data is None:
         weather = read_weather(race_id)
@@ -89,7 +93,8 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
     covers_logged = 0
     snap = build_snapshot(sim.field_laps(), rc, meta, 1, driver, weather)
     _log_state(snap, race_id, [], **log)
-    while sim.lap < sim.total:
+    end = min(sim.total, retire_after) if retire_after else sim.total
+    while sim.lap < end:
         if sim.stopping:      # just did the in-lap: the out-lap follows, nothing to decide
             sim.step()
             snap = build_snapshot(sim.field_laps(), rc, meta, sim.lap, driver, weather)
@@ -128,8 +133,12 @@ def replay(race_id: str, driver: str, system: System, *, seed: int = 0, traffic:
         _log_state(snap, race_id, sim.covers[covers_logged:], **log)
         covers_logged = len(sim.covers)
 
-    result = _classify(sim, laps, penalties, driver)
-    result.update(run_id=run_id, race_id=race_id, driver=driver, system=system.name, seed=seed,
+    if end < sim.total:
+        result = dict(position=None, race_time=None, laps=sim.lap, laps_down=None, penalty_at_flag=None,
+                      retired_on_lap=sim.lap)
+    else:
+        result = _classify(sim, laps, penalties, driver)
+    result.update(total_laps=sim.total, run_id=run_id, race_id=race_id, driver=driver, system=system.name, seed=seed,
                   stops=[int(r["lap"]) for r in sim.rows if r["pit_in"] and r["lap"] > 1],
                   compounds=_compounds_run(sim.rows),
                   rival_covers=sim.covers)
@@ -201,12 +210,16 @@ def main() -> None:
     p.add_argument("--routing", choices=["event", "fixed"], default="event", help="multi_agent only")
     p.add_argument("--tools", choices=["tools", "code"], default="tools", help="multi_agent only: code = run_python + library")
     p.add_argument("--library", help="multi_agent --tools code: shared library dir (cross-race memory)")
+    p.add_argument("--retire-after", type=int, help="stop after this lap (a driver who retired there); not scored")
     a = p.parse_args()
     kw = dict(routing=a.routing, tools=a.tools, library_dir=a.library) if a.system == "multi_agent" else {}
     if a.system == "real":
         laps, rc, meta = read_race(a.race_id)
         kw = dict(laps=laps, driver=a.driver)
-    r = replay(a.race_id, a.driver, load_system(a.system, **kw), seed=a.seed)
+    r = replay(a.race_id, a.driver, load_system(a.system, **kw), seed=a.seed, retire_after=a.retire_after)
+    if r.get("retired_on_lap"):
+        print(f"{r['run_id']}: retired after lap {r['retired_on_lap']}, stops on laps {r['stops']}")
+        return
     print(f"{r['run_id']}: P{r['position']}, {r['race_time']:.1f} s, stops on laps {r['stops']}, "
           f"rival covers {len(r['rival_covers'])}")
 

@@ -128,9 +128,21 @@ Results go to `results/<tag>/runs.jsonl`, which lets a crashed sweep resume, and
 ## Replay viewer
 
 ```bash
-streamlit run viz/app.py                   # reads logs/
+streamlit run viz/app.py                   # reads logs/viewer/
 streamlit run viz/app.py -- --logs DIR     # another log directory
 ```
+
+Fill `logs/viewer/` with every driver in a race:
+
+```bash
+python -m eval.fill_viewer 2026_budapest                              # real team, simple rules, optimiser: free
+PITWALL_MODEL=openai/gpt-6-luna python -m eval.fill_viewer 2026_budapest --systems multi_agent
+```
+
+Finishers run to the flag. A driver who retired in the real race runs up to that lap, and the viewer
+shows "no info" after it. Lap-1 retirements, DNS and DSQ are skipped. Runs already in the folder are
+skipped, so it's safe to rerun. These runs are for the viewer and are never scored (`eval.run` is the
+evaluation). The sidebar's **Run a new replay** starts the same script for one driver.
 
 Pick a race, a driver and who makes the pit calls in the sidebar, then press Play or scrub through the laps.
 The **Replay** tab is written for people who don't follow F1 strategy:
