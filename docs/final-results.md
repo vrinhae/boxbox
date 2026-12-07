@@ -48,9 +48,11 @@ here replaces the earlier ones. All of it is in the PLAN decisions log.
 | rule_based | 50 / 63 | +4.7 s | +3.8 s | 36% | 46% | +1.03 | 1.81 | 0 |
 | real (reference) | 63 / 63 | 0 | 0 | — | 100% | 0 | 1.67 | 0 |
 | *single_agent, same rules as multi* | *7 / 63* | *+51.5 s* | *+37.7 s* | *0%* | *0%* | *+6.49* | *8.46* | *0* |
+| *multi_agent, version A (before the fixes)* | *0 / 63* | *—* | *—* | *—* | *0%* | *+7.62* | *9.97* | *0* |
 
-The single agent is the version without the multi-agent system's rules. The last row is the same agent with
-those rules added to its prompt; see below.
+The single agent is the version without the multi-agent system's rules. The two rows in italics are the
+same agent with those rules added to its prompt, and the multi-agent system as it was before any fix found in
+these races (version A); see below.
 
 **Paired comparisons** (same race, driver and seed). Wilcoxon signed-rank on the time difference, ties dropped.
 The last p averages each driver's three seeds first, so the 21 pairs aren't counted three times; the number in
@@ -73,6 +75,7 @@ Calls and tokens over all 63 runs per system, priced at GPT-6 Luna's $0.10 / $0.
 | single_agent | 6,929 | 110 | 23.8M | 0.84M | $2.80 | $0.044 |
 | multi_agent | 10,772 | 171 | 36.3M | 3.83M | $5.55 | $0.088 |
 | single_agent, same rules | 8,507 | 135 | 21.9M | 0.26M | $2.33 | $0.037 |
+| multi_agent, version A | 18,764 | 298 | 26.6M | 1.28M | $3.30 | $0.052 |
 
 The multi-agent system costs about twice as much as the single agent: about 4 cents more per race, for a
 2.1 s mean gain on the runs both finished legally, and no broken tyre rules. Event routing keeps most laps free of agent calls.
@@ -164,6 +167,20 @@ Each fix came from reading a losing run's log. Each one was fixed generally, not
 | Healthy softs boxed on lap 9: +7 s (Budapest LEC) | A tyre life guessed with no data, then defended by the committed plan | No guessing; no green-flag stop in the first 15% without a reason | 16/39/56, −2.0 to −3.1 s |
 | Red-flag laps read as being stuck in traffic (Monza) | Traffic check didn't skip neutralised laps | SC/VSC/red laps flagged as such | Correct traffic report |
 
+**Version A on the final simulator.** To measure how much the fixes are fitted to these races, we reran the
+agents as they were before any of them (`agents/` and `tools/` from `74915a1`, on the final simulator and harness
+at `c418a14`; rows in [final-results-version-a.jsonl](final-results-version-a.jsonl)). They don't work there:
+10.0 stops a race, every run lapped, 7.6 places lost on average. Two things compound:
+- Version A was built on the old simulator, whose lap times came from the model and were smooth. Its pace-drop
+  trigger (last lap 0.7 s off the recent pace) fires on ordinary traffic in real lap times, and a pace drop lets
+  the Engineer box off-plan. A new set of tyres then sets off the next one: Spielberg PIA stopped on laps 9, 11,
+  13, 15 and 17.
+- With no 10 s bar, the Strategist moves a planned stop to the next lap for a vague reason ("undercut risk")
+  and it's accepted.
+
+So the fixes were needed to work on real lap times at all, not only fitted to these races, but this rerun can't
+say how much of B's result is fitted. That stays an open caveat.
+
 **Bias warning.** These fixes were found on the same 7 races we report.
 - They're general rules, not race-specific settings. Each was checked on the optimiser (no LLM) or the real
   data, not only on the run that exposed it. For example, last year's numbers: 26 runs faster, 8 slower,
@@ -181,8 +198,8 @@ Each fix came from reading a losing run's log. Each one was fixed generally, not
     than real traffic: the real strategy run as if it were off its real position finishes +3.5 s median
     (+5.7 s mean) behind itself. So any strategy that leaves the real position starts behind, and "beats the
     real teams" is, if anything, an underestimate.
-- **Fixes found on the test races** (above). The agents before those fixes (version A) were not rerun on
-  the final simulator, so there's no fixed-before-results number to compare with.
+- **Fixes found on the test races** (above). The agents before those fixes (version A) don't work on the
+  final simulator, so there's no fixed-before-results number to compare with.
 - **Last year's tyre numbers include wet races' wear.** A 2025 race with wet tyres gives no stop cost, but its
   dry-tyre wear and offsets are still used (Spa, Silverstone). Skipping those races entirely would be cleaner.
 - **The ablations** (fixed routing, code mode with the shared function library) ran on an earlier version
