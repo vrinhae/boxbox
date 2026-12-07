@@ -33,6 +33,7 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 RUNS = Path("docs/final-results-runs.jsonl")
 RESULTS_MD = Path("docs/final-results.md")
 ABLATION_MD = Path("docs/ablation-results.md")
+SAME_RULES = Path("docs/final-results-single-with-rules.jsonl")   # the single agent with multi's rules
 OUT = Path("docs/figures")
 
 # One colour per system, fixed (dataviz reference palette, categorical slots 1-4 in order; validated
@@ -82,8 +83,8 @@ def _num(s: str) -> float:
 
 
 def load_cost(path: Path | str = RESULTS_MD) -> dict[str, float]:
-    """Cost per run ($) per LLM system, from the final results' Cost table."""
-    return {r[0]: _num(r[6]) for r in _md_rows(Path(path).read_text(), "Cost")}
+    """Cost per run ($) per plotted LLM system, from the final results' Cost table (other rows skipped)."""
+    return {r[0]: _num(r[6]) for r in _md_rows(Path(path).read_text(), "Cost") if r[0] in SYSTEMS}
 
 
 def load_ablation(path: Path | str = ABLATION_MD) -> tuple[pd.DataFrame, dict[str, float]]:
@@ -105,8 +106,9 @@ def load_ablation(path: Path | str = ABLATION_MD) -> tuple[pd.DataFrame, dict[st
 # ---------- figures ----------
 
 def _s(v: float, fmt: str = "+.1f") -> str:
-    """Signed number with a real minus sign (matplotlib's ticks use one too)."""
-    return format(v, fmt).replace("-", "\u2212")
+    """Signed number with a real minus sign (matplotlib's ticks use one too); zero has no sign."""
+    out = format(v, fmt)
+    return out.lstrip("+-") if float(out) == 0 else out.replace("-", "\u2212")
 
 
 def _zero_line(ax, vertical=True, label="real team"):
@@ -142,7 +144,7 @@ def _dot_rows(ax, groups: list[tuple[str, np.ndarray, str]], xlabel: str, rng: n
     ax.tick_params(axis="y", length=0)
 
 
-def fig_time_vs_real(df: pd.DataFrame):
+def fig_time_vs_real(df: pd.DataFrame, note: str | None = None):
     timed = df.dropna(subset=["dt_vs_real_sim"])
     fig, ax = plt.subplots(figsize=(7.5, 3.6))
     groups = []
@@ -153,7 +155,19 @@ def fig_time_vs_real(df: pd.DataFrame):
     _dot_rows(ax, groups, "Race time vs the real team's strategy (s)  ·  negative = faster", np.random.default_rng(0))
     _zero_line(ax)
     ax.set_title("Race time against the real team, every timed run")
+    if note:
+        fig.text(0.01, -0.06, note, fontsize=8.5, color=MUTED)
     return fig
+
+
+def same_rules_note(path: Path | str = SAME_RULES) -> str | None:
+    """Caption for the single agent rerun with the multi-agent's rules, which isn't plotted."""
+    if not Path(path).exists():
+        return None
+    d = pd.DataFrame([json.loads(ln) for ln in Path(path).read_text().splitlines() if ln.strip()])
+    lapped = int((pd.to_numeric(d["laps_down_vs_real_sim"], errors="coerce") > 0).sum())
+    return (f"Not shown: the single agent with the multi-agent's rules made {d['stops'].map(len).mean():.1f} stops a race "
+            f"and was lapped in {lapped} of {len(d)} runs (docs/final-results.md).")
 
 
 def fig_places(df: pd.DataFrame):
@@ -218,11 +232,13 @@ def fig_paired(df: pd.DataFrame, a: str = "multi_agent", b: str = "single_agent"
     ax.fill_between([-lim, lim], [-lim, lim], [-lim, -lim], color=SYSTEMS[a][1], alpha=0.06, lw=0)
     ax.plot([-lim, lim], [-lim, lim], color=MUTED, lw=1, ls="--")
     ax.scatter(both.b, both.a, s=26, color=SYSTEMS[a][1], edgecolor="white", linewidth=0.8, zorder=3)
-    better = int((both.a < both.b).sum())
+    better, same = int((both.a < both.b).sum()), int((both.a == both.b).sum())
     ax.text(lim * 0.95, -lim * 0.9, f"{SYSTEMS[a][0]} faster\n{better} of {len(both)} pairs", ha="right",
             va="bottom", fontsize=9, color=INK)
-    ax.text(-lim * 0.95, lim * 0.9, f"{SYSTEMS[b][0]} faster\n{len(both) - better - int((both.a == both.b).sum())}"
-            f" of {len(both)} pairs", ha="left", va="top", fontsize=9, color=INK)
+    ax.text(-lim * 0.95, lim * 0.9, f"{SYSTEMS[b][0]} faster\n{len(both) - better - same} of {len(both)} pairs",
+            ha="left", va="top", fontsize=9, color=INK)
+    ax.annotate(f"{same} the same\n(on the line)", (lim * 0.45, lim * 0.45), xytext=(-6, 6), textcoords="offset points",
+                ha="right", va="bottom", fontsize=9, color=MUTED)
     diff = both.a - both.b
     ax.set_title(f"{SYSTEMS[a][0]} vs {SYSTEMS[b][0]}, same race, driver and seed\n"
                  f"mean difference {_s(diff.mean())} s, median {_s(diff.median())} s", fontsize=10)
@@ -238,13 +254,19 @@ def fig_paired(df: pd.DataFrame, a: str = "multi_agent", b: str = "single_agent"
 def fig_cost(df: pd.DataFrame, cost: dict[str, float]):
     med = df.dropna(subset=["dt_vs_real_sim"]).groupby("system")["dt_vs_real_sim"].median()
     fig, ax = plt.subplots(figsize=(6.0, 3.6))
-    for s, (name, color) in SYSTEMS.items():
-        if s not in med:
-            continue
+    shown = [s for s in SYSTEMS if s in med]
+    span = max(med.max() - med.min(), 4.0)
+    for s in shown:
+        name, color = SYSTEMS[s]
         x = cost.get(s, 0.0)
         ax.scatter(x, med[s], s=70, color=color, edgecolor="white", linewidth=1.5, zorder=3)
+        # Labels sit beside their point; where two points share a height, the cheaper one's label goes
+        # below its point and the costlier one's above, so they don't run into each other.
+        near = [t for t in shown if t != s and abs(med[t] - med[s]) < span * 0.05]
+        dy = 0 if not near else (9 if all(cost.get(t, 0.0) < x for t in near) else -9)
         ax.annotate(f"{name}\n${x:.3f}/run, median {_s(med[s])} s" if x else f"{name}\nno LLM, median {_s(med[s])} s",
-                    (x, med[s]), xytext=(8, 0), textcoords="offset points", va="center", fontsize=8.5, color=INK)
+                    (x, med[s]), xytext=(8, dy), textcoords="offset points", fontsize=8.5, color=INK,
+                    va="center" if dy == 0 else ("top" if dy < 0 else "bottom"))
     _zero_line(ax, vertical=False)
     top = max(cost.values(), default=0.1)
     ax.set_xlim(-top * 0.08, top * 1.75)
@@ -276,8 +298,8 @@ def fig_ablation(runs: pd.DataFrame, tokens: dict[str, float]):
     bx.set_title("Tokens")
     bx.grid(axis="x", color=GRID, lw=0.8, zorder=0)
     bx.set_axisbelow(True)
-    fig.text(0.01, -0.12, "Seed 0 only; Marina Bay HAD left out of the times (docs/ablation-results.md). "
-             "Indications, not significance.", fontsize=8.5, color=MUTED)
+    fig.text(0.01, -0.12, "Earlier agents and simulator, seed 0 only; Marina Bay HAD left out of the times "
+             "(docs/ablation-results.md). Indications, not significance.", fontsize=8.5, color=MUTED)
     return fig
 
 
@@ -285,7 +307,7 @@ def make_all(runs_path=RUNS, out=OUT, results_md=RESULTS_MD, ablation_md=ABLATIO
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     df = load_runs(runs_path)
-    figs = {"time_vs_real": fig_time_vs_real(df), "places": fig_places(df), "race_heatmap": fig_race_heatmap(df),
+    figs = {"time_vs_real": fig_time_vs_real(df, same_rules_note(Path(runs_path).with_name(SAME_RULES.name))), "places": fig_places(df), "race_heatmap": fig_race_heatmap(df),
             "paired": fig_paired(df)}
     if Path(results_md).exists():
         figs["cost"] = fig_cost(df, load_cost(results_md))

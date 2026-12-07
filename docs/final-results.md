@@ -193,12 +193,12 @@ Made by `python -m eval.plots` from the rows above and the Cost and ablation tab
 
 | Figure | Shows |
 |---|---|
-| ![](figures/time_vs_real.png) | Every timed run's race time against the real strategy, per system, with median and interquartile range. |
+| ![](figures/time_vs_real.png) | Every timed run's race time against the real strategy, per system, with median and interquartile range. The single agent with the same rules isn't plotted (7 timed runs); a caption gives its stops and laps down. |
 | ![](figures/places.png) | Share of runs finishing ahead of, level with, or behind the real strategy. |
-| ![](figures/race_heatmap.png) | Median time against the real strategy per race: Monza (red flag) costs everyone. |
-| ![](figures/paired.png) | Multi-agent against single agent on the same race, driver and seed. |
+| ![](figures/race_heatmap.png) | Median time against the real strategy per race and system: every system gains in Budapest, and the simple rules lose 31–36 s in Madrid and Monza. |
+| ![](figures/paired.png) | Multi-agent against single agent on the same race, driver and seed: 20 faster, 12 slower, 21 the same. |
 | ![](figures/cost.png) | LLM cost per run against median time; the baselines cost nothing. |
-| ![](figures/ablation.png) | Event routing, fixed routing and code mode (8 pairs, seed 0) and their tokens. |
+| ![](figures/ablation.png) | Event routing, fixed routing and code mode (earlier agents and simulator, 8 pairs, seed 0) and their tokens. |
 
 ## Caveats
 
