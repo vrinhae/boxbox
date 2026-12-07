@@ -26,7 +26,10 @@ are in [docs/PLAN.md](docs/PLAN.md).
 ```
 
 Each lap, the system under test gets a snapshot and answers "stay out" or "box, onto X". The simulator
-runs the lap with that call. It models:
+runs the lap with that call. Our car drives its own real laps, and the model changes them only where our
+strategy differs from the real one (different tyres, different stops). So replaying the team's real
+strategy reproduces the real race (`python -m sim.validate <race_id>`), and a different strategy only
+takes the difference from the model. The model covers:
 - tyre wear, fuel load and pit loss
 - traffic and passing
 - safety cars and penalties
@@ -63,6 +66,10 @@ The agents' tools are in [tools/](tools/):
   `simulate`.
 - Code mode: `run_python`, which runs code in a bubblewrap sandbox with the lap-truncated data preloaded,
   plus a shared function library (`list_functions`, `save_function`).
+- The tyre model behind `simulate` and the optimiser starts from last year's race at the same track
+  ([tools/track_priors.json](tools/track_priors.json), built by `python -m tools.track_priors build`
+  from 2025 races) and moves to this race's own laps as they come in. Madrid is new, so it starts from
+  typical F1 values.
 
 Every LLM message, tool call and executed piece of code is logged as JSONL in `logs/`.
 

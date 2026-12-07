@@ -16,8 +16,9 @@ from tests.fixtures.synthetic_race import BASE, FUEL, IN_SHARE, OFFSET, PIT_LOSS
 
 
 def isolated(*args, **kw):
-    """The ego alone: no traffic, no reacting rivals. For exact checks of the lap-time maths."""
-    return simulate_laps(*args, traffic=False, reactive_rivals=False, lap_noise=0.0, **kw)
+    """The ego alone on model laps: no traffic, no reacting rivals, no real laps. For exact
+    checks of the lap-time maths."""
+    return simulate_laps(*args, traffic=False, reactive_rivals=False, lap_noise=0.0, real_laps=False, **kw)
 
 
 def test_fit_recovers_known_parameters():
@@ -146,7 +147,7 @@ def test_no_passing_under_the_safety_car():
 def test_sc_halves_the_gap_and_vsc_keeps_it():
     for status, keep in (("SC", simmod.SC_GAP_KEEP), ("VSC", 1.0)):
         laps, m = sc_race(sc_laps=(10,), status=status)
-        sim = RaceSim(m, laps, "DDD", reactive_rivals=False)
+        sim = RaceSim(m, laps, "DDD", reactive_rivals=False, real_laps=False)
         while sim.lap < 9:
             sim.step()
         ahead = sim._ahead(10, status, skip_pitting=True)[0]
@@ -247,6 +248,8 @@ def test_penalty_stops_are_left_out_of_pit_loss():
 
 
 # ---- traffic and reactive rivals, on a hand-made two-car race -------------------------
+# The ego's "real" laps here ignore the rival (it drives through it), so traffic tests use the
+# model's laps (real_laps=False); real-lap traffic has its own tests below.
 
 def two_car_race(ego_pace=80.0, rival_pace=80.5, ego_behind=0.6, laps_n=10, rival_stop=None):
     """EGO starts `ego_behind` s behind RIV. Flat lap times (no wear, no fuel) so effects are exact."""
@@ -269,7 +272,8 @@ def two_car_race(ego_pace=80.0, rival_pace=80.5, ego_behind=0.6, laps_n=10, riva
 
 def test_ego_stuck_behind_a_car_it_cant_pass():
     model, laps = two_car_race(ego_pace=80.0, rival_pace=80.5)      # 0.5 s/lap faster: not enough
-    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0.0)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0.0,
+                        real_laps=False)
     riv = laps[laps.driver == "RIV"].set_index("lap")["lap_end"]
     ego = res.laps.set_index("lap")
     for lap in range(2, 11):
@@ -279,7 +283,8 @@ def test_ego_stuck_behind_a_car_it_cant_pass():
 
 def test_ego_passes_a_clearly_slower_car():
     model, laps = two_car_race(ego_pace=80.0, rival_pace=81.0, ego_behind=1.6)  # 1 s/lap faster: passes
-    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0.0)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0.0,
+                        real_laps=False)
     assert res.laps["traffic"].sum() == pytest.approx(simmod.PASS_COST)    # one pass, then free air
     assert res.race_time == pytest.approx(9 * 80.0 + simmod.PASS_COST)
 
@@ -294,7 +299,8 @@ def test_ego_has_to_pass_a_car_on_its_out_lap():
     # RIV stops at the end of lap 4 and rejoins 0.5 s ahead of the ego. On track it's only 0.5 s/lap
     # slower (not enough to pass here), so the ego is held up; its stationary pit time doesn't count as pace.
     model, laps = two_car_race(ego_pace=79.5, rival_pace=80.0, ego_behind=22.5, laps_n=10, rival_stop=4)
-    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0).laps.set_index("lap")
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, lap_noise=0,
+                        real_laps=False).laps.set_index("lap")
     riv = laps[laps.driver == "RIV"].set_index("lap")["lap_end"]
     assert res.loc[5, "traffic"] > 0 and res.loc[5, "lap_end"] == pytest.approx(riv[5] + simmod.MIN_GAP)
 
@@ -369,7 +375,7 @@ def test_rival_reactions_are_the_same_for_the_same_seed():
     laps, meta = synthetic_race()
     m = fit_race_model(laps, meta)
     strat = [Stint("MEDIUM", 10), Stint("HARD", 40)]
-    runs = {s: [simulate_laps(m, laps, "AAA", strat, seed=s).covers for _ in range(2)] for s in range(20)}
+    runs = {s: [simulate_laps(m, laps, "AAA", strat, seed=s, real_laps=False).covers for _ in range(2)] for s in range(20)}
     assert all(a == b for a, b in runs.values())                       # same seed, same reactions
     covered = [s for s, (a, _) in runs.items() if a]
     assert covered and len(covered) < 20                               # some seeds cover, most don't (10%)
@@ -403,7 +409,7 @@ def test_lap_noise_is_seeded_and_about_the_right_size():
     m = fit_race_model(laps, meta)
     strat = [Stint("MEDIUM", 18), Stint("HARD", 40)]
     run = lambda seed, noise: simulate_laps(m, laps, "AAA", strat, traffic=False, reactive_rivals=False,  # noqa: E731
-                                            seed=seed, lap_noise=noise).laps.set_index("lap")["lap_time"]
+                                            seed=seed, lap_noise=noise, real_laps=False).laps.set_index("lap")["lap_time"]
     clean, a, b = run(0, 0.0), run(1, 0.3), run(2, 0.3)
     assert a.equals(run(1, 0.3)) and not a.equals(b)               # same seed, same laps
     green = [lap for lap in range(2, 41) if lap not in (18, 19)]
@@ -484,3 +490,85 @@ def test_stop_called_as_a_red_flag_ends_still_costs():
         sim.step()
     row = sim.step(pit=True, compound="HARD")              # lap 11 is green: a normal in-lap
     assert row["pit_in"] and not row["pit_out"] and row["status"] == "GREEN"
+
+
+# ---- the ego on its real laps (real_laps=True, the default) ---------------------------
+
+def test_real_strategy_replays_the_real_laps_exactly():
+    # Noisy laps the model can't predict: the real strategy still gives the real race, traffic on.
+    laps, meta = synthetic_race(noise=0.4, seed=3)
+    m = fit_race_model(laps, meta)
+    for d in STRATS:
+        res = simulate_laps(m, laps, d, real_strategy(laps, d), reactive_rivals=False, seed=5)
+        real = laps[(laps["driver"] == d) & (laps["lap"] >= 2)].set_index("lap")["lap_time"]
+        assert res.laps.set_index("lap").loc[2:, "lap_time"].to_numpy() == pytest.approx(real.to_numpy())
+        assert res.laps["from_real"].all()
+
+
+def test_another_strategy_changes_the_real_race_by_the_models_difference():
+    laps, meta = synthetic_race(noise=0.4, seed=3)
+    m = fit_race_model(laps, meta)
+    real_s, other = real_strategy(laps, "AAA"), [Stint("MEDIUM", 25), Stint("HARD", 40)]
+    run = lambda strat, real: simulate_laps(m, laps, "AAA", strat, traffic=False, reactive_rivals=False,  # noqa: E731
+                                            lap_noise=0.0, real_laps=real).race_time
+    real_time = laps[(laps["driver"] == "AAA") & (laps["lap"] >= 2)]["lap_time"].sum()
+    assert run(real_s, True) == pytest.approx(real_time)
+    # Only the difference comes from the model: the real laps' noise is kept, not re-predicted.
+    assert run(other, True) - run(real_s, True) == pytest.approx(run(other, False) - run(real_s, False))
+
+
+def test_ego_follows_at_the_real_gap_without_extra_traffic():
+    # EGO really sat 0.3 s behind RIV all race (closer than MIN_GAP): no extra time for it.
+    model, laps = two_car_race(ego_pace=80.5, rival_pace=80.5, ego_behind=0.3)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False)
+    assert res.laps["traffic"].sum() == 0 and res.race_time == pytest.approx(9 * 80.5)
+
+
+def test_a_real_pass_costs_nothing_more():
+    # EGO really got past RIV on lap 2 (0.6 s behind, 0.5 s/lap faster); the pass is in its real lap.
+    model, laps = two_car_race(ego_pace=80.0, rival_pace=80.5, ego_behind=0.6)
+    res = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False)
+    assert res.race_time == pytest.approx(9 * 80.0)
+    # On model laps the same car can't be passed at that pace advantage: stuck behind it.
+    stuck = simulate_laps(model, laps, "EGO", [Stint("MEDIUM", 10)], reactive_rivals=False, real_laps=False,
+                          lap_noise=0.0)
+    assert stuck.race_time > res.race_time
+
+
+def test_missing_real_laps_fall_back_to_the_model():
+    laps, meta = synthetic_race(noise=0)
+    m = fit_race_model(laps, meta)
+    cut = laps[~((laps["driver"] == "AAA") & (laps["lap"] > 30))]          # AAA's data stops after lap 30
+    res = simulate_laps(m, cut, "AAA", real_strategy(laps, "AAA"), traffic=False, reactive_rivals=False,
+                        lap_noise=0.0).laps.set_index("lap")
+    assert res.loc[:30, "from_real"].all() and not res.loc[31:, "from_real"].any()
+    assert res.loc[35, "lap_time"] == pytest.approx(m.lap_time("AAA", "HARD", 35 - 18, 35))
+
+
+
+def test_real_traffic_stays_with_the_real_position(monkeypatch):
+    """Marina Bay 2026: HAD really closed on, passed and held off OCO on laps 45-47 (1.4-2.5 s
+    slower than his clean laps around them). Replaying the real strategy keeps those laps exactly;
+    stopping six laps earlier puts our HAD clear of OCO by then, so laps 45-46 lose the real
+    traffic (on 47 our HAD has the same cars ahead as the real one, so its real lap stands)."""
+    import numpy as np
+
+    from data.loader import read_race
+    from sim.model import fit_race_model
+    from sim.simulate import RaceSim, Stint, real_strategy, simulate_laps
+    laps, rc, meta = read_race("2026_marina_bay")
+    m = fit_race_model(laps, meta, rc)
+    sim = RaceSim(m, laps, "HAD", reactive_rivals=False)
+    assert all(sim.e_traffic[lap - 1] > 1.0 for lap in (45, 46, 47))
+    assert sim.e_traffic[41] == 0.0                       # lap 42: clean air
+
+    real = simulate_laps(m, laps, "HAD", real_strategy(laps, "HAD"), reactive_rivals=False).laps.set_index("lap")
+    mine = laps[laps.driver == "HAD"].set_index("lap")
+    assert np.allclose(real.loc[45:47, "lap_time"], mine.loc[45:47, "lap_time"])
+
+    early = [Stint("MEDIUM", 27), Stint("SOFT", m.total_laps)]
+    with_fix = simulate_laps(m, laps, "HAD", early, reactive_rivals=False).laps.set_index("lap")
+    monkeypatch.setattr(RaceSim, "_real_traffic", lambda self: np.zeros(self.total))
+    without = simulate_laps(m, laps, "HAD", early, reactive_rivals=False).laps.set_index("lap")
+    saved = without.loc[45:46, "lap_time"] - with_fix.loc[45:46, "lap_time"]
+    assert (saved > 1.0).all()                            # laps 45-46: behind/passing OCO, not us

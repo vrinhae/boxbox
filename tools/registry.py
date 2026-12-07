@@ -17,7 +17,7 @@ from tools.analysis import pit_loss_seen, rival_summary, stint_pace
 from tools.library import Library
 from tools.sandbox import run_python
 from tools.query import get_race_control, query_laps
-from tools.strategy import simulate
+from tools.strategy import plan_search, simulate
 
 TOOL_SPECS = [
     {
@@ -54,9 +54,11 @@ TOOL_SPECS += [
         "function": {
             "name": "stint_pace",
             "description": (
-                "Tyre wear on a driver's current stint from clean laps so far: seconds lost per lap of tyre "
+                "Tyre wear on a driver's current stint from clean-air laps so far: seconds lost per lap of tyre "
                 "age (fuel-corrected), its standard error and confidence, lap-time noise, and whether the "
-                "last 3 laps fall off the trend (a cliff)."
+                "recent clean-air laps fall off the trend of the laps before them (a cliff; null if too few to tell). Recent laps "
+                "slowed by something other than the tyres (dirty air behind a car, a battle, blue flags, a "
+                "yellow, a lap deleted for track limits) are listed with the reason."
             ),
             "parameters": {
                 "type": "object",
@@ -101,8 +103,9 @@ TOOL_SPECS += [
                 "fitted on this race's laps so far (pace per driver, compound offset, tyre wear, fuel, pit loss). "
                 "Returns our predicted time to the flag, whether the two-compound rule is met, our predicted "
                 "position, and the predicted gap at the flag to nearby cars (negative = they finish ahead) "
-                "under stated assumptions about their stops. Compare plans by calling it once per plan. "
-                "Ignores traffic, rivals reacting to us and future safety cars."
+                "under stated assumptions about their stops, and after_first_stop: who we'd rejoin behind and "
+                "whether we'd likely be stuck there. Compare plans by calling it once per plan. "
+                "Ignores later traffic, rivals reacting to us and future safety cars."
             ),
             "parameters": {
                 "type": "object",
@@ -125,6 +128,30 @@ TOOL_SPECS += [
                 "required": ["stops"],
                 "additionalProperties": False,
             },
+        },
+    },
+]
+
+TOOL_SPECS += [
+    {
+        "type": "function",
+        "function": {
+            "name": "plan_search",
+            "description": (
+                "Search every legal plan with up to two more stops in the same lap-time model as simulate, and "
+                "return the fastest plan for each tyre sequence, fastest first, with how much slower each is than "
+                "the best. Knows that a stop under a safety car or VSC is cheaper and under a red flag is free, and "
+                "includes a tyre cliff stint_pace sees in clean air (its extra loss on every lap still run on "
+                "these tyres), so it says whether stopping for the cliff beats riding it out. Each plan's "
+                "after_first_stop says who we'd rejoin behind and whether we'd likely be stuck there (within "
+                "1.5 s of a car on our lap we're not fast enough to pass, by passing_here: how hard passing has "
+                "been in this race); stuck_now says if we're stuck behind a car now and what it costs per lap. "
+                "Until two green-flag stops have been seen the stop cost is assumed (stop_cost_measured says by how "
+                "much it could be off), and too_close_to_call names a plan with fewer stops when the fastest beats "
+                "it by less than that error. "
+                "Doesn't model rivals, undercuts, later traffic or future safety cars: check those with simulate."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
     },
 ]
@@ -181,7 +208,7 @@ LIBRARY_TOOLS = {"run_python", "list_functions", "save_function"}
 _TOOLS: dict[str, Callable[..., Any]] = {
     "query_laps": query_laps, "get_race_control": get_race_control,
     "stint_pace": stint_pace, "rival_summary": rival_summary, "pit_loss_seen": pit_loss_seen,
-    "simulate": simulate,
+    "simulate": simulate, "plan_search": plan_search,
 }
 ANALYSIS_TOOLS = sorted(_TOOLS)       # everything except run_python and the library
 

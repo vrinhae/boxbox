@@ -1,0 +1,178 @@
+{
+ "baku": {
+  "from": "2025_baku",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.6,
+   "HARD": 0.392
+  },
+  "wear": {
+   "SOFT": 0.1,
+   "MEDIUM": 0.0348,
+   "HARD": 0.0128
+  },
+  "fuel": 0.0652,
+  "pit_loss": 21.3,
+  "wet_race": false,
+  "green_stops_seen": 15,
+  "laps_per_compound": {
+   "SOFT": 0,
+   "MEDIUM": 267,
+   "HARD": 499
+  }
+ },
+ "budapest": {
+  "from": "2025_budapest",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.44,
+   "HARD": 0.012
+  },
+  "wear": {
+   "SOFT": 0.0965,
+   "MEDIUM": 0.0529,
+   "HARD": 0.0461
+  },
+  "fuel": 0.05,
+  "pit_loss": 20.9,
+  "wet_race": false,
+  "green_stops_seen": 29,
+  "laps_per_compound": {
+   "SOFT": 43,
+   "MEDIUM": 522,
+   "HARD": 718
+  }
+ },
+ "marina_bay": {
+  "from": "2025_marina_bay",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.452,
+   "HARD": -0.109
+  },
+  "wear": {
+   "SOFT": 0.0572,
+   "MEDIUM": 0.0321,
+   "HARD": 0.0585
+  },
+  "fuel": 0.0476,
+  "pit_loss": 23.2,
+  "wet_race": false,
+  "green_stops_seen": 22,
+  "laps_per_compound": {
+   "SOFT": 184,
+   "MEDIUM": 445,
+   "HARD": 465
+  }
+ },
+ "monza": {
+  "from": "2025_monza",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.388,
+   "HARD": 0.194
+  },
+  "wear": {
+   "SOFT": 0.1026,
+   "MEDIUM": 0.0226,
+   "HARD": 0.0141
+  },
+  "fuel": 0.0626,
+  "pit_loss": 24.5,
+  "wet_race": false,
+  "green_stops_seen": 19,
+  "laps_per_compound": {
+   "SOFT": 24,
+   "MEDIUM": 395,
+   "HARD": 470
+  }
+ },
+ "silverstone": {
+  "from": "2025_silverstone",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.6,
+   "HARD": 0.5
+  },
+  "wear": {
+   "SOFT": 0.0935,
+   "MEDIUM": 0.0508,
+   "HARD": 0.0336
+  },
+  "fuel": 0.0574,
+  "pit_loss": null,
+  "wet_race": true,
+  "green_stops_seen": 14,
+  "laps_per_compound": {
+   "SOFT": 23,
+   "MEDIUM": 79,
+   "HARD": 9
+  }
+ },
+ "spa_francorchamps": {
+  "from": "2025_spa_francorchamps",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.6,
+   "HARD": 0.5
+  },
+  "wear": {
+   "SOFT": 0.1,
+   "MEDIUM": 0.0226,
+   "HARD": 0.024
+  },
+  "fuel": 0.0826,
+  "pit_loss": null,
+  "wet_race": true,
+  "green_stops_seen": 26,
+  "laps_per_compound": {
+   "SOFT": 0,
+   "MEDIUM": 496,
+   "HARD": 85
+  }
+ },
+ "spielberg": {
+  "from": "2025_spielberg",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.364,
+   "HARD": 0.16
+  },
+  "wear": {
+   "SOFT": 0.0925,
+   "MEDIUM": 0.0623,
+   "HARD": 0.0477
+  },
+  "fuel": 0.0329,
+  "pit_loss": 21.5,
+  "wet_race": false,
+  "green_stops_seen": 30,
+  "laps_per_compound": {
+   "SOFT": 53,
+   "MEDIUM": 532,
+   "HARD": 405
+  }
+ },
+ "zandvoort": {
+  "from": "2025_zandvoort",
+  "offset": {
+   "MEDIUM": 0.0,
+   "SOFT": -0.515,
+   "HARD": 0.143
+  },
+  "wear": {
+   "SOFT": 0.0727,
+   "MEDIUM": 0.0466,
+   "HARD": 0.0301
+  },
+  "fuel": 0.0402,
+  "pit_loss": 18.9,
+  "wet_race": false,
+  "green_stops_seen": 10,
+  "laps_per_compound": {
+   "SOFT": 203,
+   "MEDIUM": 332,
+   "HARD": 457
+  }
+ }
+}

@@ -1,6 +1,8 @@
-system,runs,time_scored_runs,mean_dt_vs_real_sim,median_dt_vs_real_sim,faster_than_real_sim,place_scored_runs,mean_dpos_vs_real_sim,same_or_better_place,mean_dpos_vs_real,mean_stops,penalised
-multi_agent,63,54,4.44,1.54,0.39,63,0.63,0.65,1.35,1.59,3
-optimiser,63,55,1.95,2.42,0.4,63,0.4,0.62,1.11,1.75,3
-real,63,63,0.0,0.0,0.0,63,0.0,1.0,0.71,1.67,3
-rule_based,63,50,11.8,6.71,0.28,63,0.71,0.52,1.43,1.71,3
-single_agent,63,58,6.65,4.39,0.33,63,0.76,0.62,1.48,2.22,3
+system,timed,runs,mean,median,faster,placed,same_or_better_place,mean_place_change,mean_stops,rule_broken
+multi_agent,55,63,-2.47,-0.64,0.527,63,0.873,0.05,1.59,0
+optimiser,54,63,-2.18,0.0,0.463,63,0.857,0.14,1.67,0
+single_agent,53,63,-0.62,0.0,0.415,59,0.78,0.2,1.54,4
+real,63,63,0.0,0.0,0.0,63,1.0,0.0,1.67,0
+rule_based,50,63,4.7,3.77,0.36,63,0.46,1.03,1.81,0
+single_agent_with_rules,7,63,51.46,37.71,0.0,63,0.0,6.49,8.46,0
+multi_agent_version_A,0,63,,,,63,0.0,7.62,9.97,0

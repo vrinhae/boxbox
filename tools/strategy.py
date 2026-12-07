@@ -5,15 +5,19 @@ This module fits the same formula,
 
     lap_time = base[driver] + offset[compound] + wear[compound] * tyre_age + fuel * laps_remaining
 
-on the clean laps in the snapshot only, pulled towards typical F1 values (PRIOR) where the race
-so far says little: early on, or for a compound nobody has run yet. Each parameter's prior is
-worth PRIOR_LAPS laps of data, so the fit moves from the prior to this race's numbers as laps
-come in. Pit loss is the median green-flag stop seen so far, else PRIOR["pit_loss"].
+on the clean laps in the snapshot only, pulled towards starting numbers where the race so far
+says little: early on, or for a compound nobody has run yet. The starting numbers are last year's
+race at this track (tools/track_priors.py) where we have it, else typical F1 values (PRIOR). Each
+is worth PRIOR_LAPS laps of data, so the fit moves to this race's numbers as laps come in. Pit
+loss is the median green-flag stop seen so far, else the starting number.
 
     simulate(snap, stops=[{"lap": 30, "compound": "HARD"}])      # the LLM tool
     best_plans(snap, fit_pace(snap))                             # every 0/1/2-stop plan, ranked (optimiser)
 
-Not modelled (said in every reply): traffic, rivals reacting, future safety cars.
+Traffic (tools/traffic.py): every plan's first stop says who we'd rejoin behind and whether we'd
+likely be stuck, with how hard passing has been in this race; plan_search also says if we're stuck
+behind a car now. Not modelled (said in every reply): traffic later in a stint, rivals reacting,
+future safety cars.
 """
 
 from __future__ import annotations
@@ -24,7 +28,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from data.schema import Compound, LapSnapshot, TrackStatus
-from tools.analysis import _typical_stints, pit_loss_seen
+from tools.analysis import _typical_stints, pit_loss_seen, stint_pace
+from tools.track_priors import for_race as track_priors_for
+from tools.traffic import passing, rejoin, stuck_now
 
 DRY = ("SOFT", "MEDIUM", "HARD")
 PRIOR = {
@@ -36,6 +42,8 @@ PRIOR = {
 PRIOR_LAPS = 20          # each prior counts as this many laps of data
 OUTLIER_S = 3.0          # drop clean laps this much slower than the driver's median
 NEUTRAL_PIT_FACTOR = {"SC": 0.5, "VSC": 0.6, "RED": 0.0}   # a stop under these costs this share (same as sim/)
+ASSUMED_PIT_LOSS_ERROR = 0.25   # share a stop cost borrowed from last year or the generic value can be off by
+                                # (2025 vs 2026 at our tracks: 0.4-7.7 s on about 19-32 s)
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,7 @@ class PaceModel:
     laps_per_compound: dict[str, int]
     confidence: str                      # "low" / "medium" / "high"
     notes: list[str] = field(default_factory=list)
+    pit_loss_measured: bool = False      # from >= 2 green-flag stops in this race, not borrowed
 
     def lap_time(self, driver: str, compound: str, tyre_age: float, lap: float) -> float:
         base = self.base.get(driver, float(np.median(list(self.base.values()))))
@@ -66,9 +75,11 @@ class PaceModel:
         return float(t) if np.ndim(t) == 0 else t
 
 
-def fit_pace(snap: LapSnapshot) -> PaceModel:
-    """Fit the lap-time model on the snapshot's clean laps, with priors."""
+def fit_pace(snap: LapSnapshot, track_priors: bool = True) -> PaceModel:
+    """Fit the lap-time model on the snapshot's clean laps, pulled towards the starting numbers:
+    last year's race at this track if we have it (track_priors), else the generic PRIOR."""
     total = snap.total_laps
+    start, start_from = track_priors_for(snap.race_id, PRIOR) if track_priors else (PRIOR, None)
     laps = [r for r in snap.history if r.is_accurate and r.lap_time is not None and r.compound.value in DRY]
     by_driver: dict[str, list[float]] = {}
     for r in laps:
@@ -100,7 +111,7 @@ def fit_pace(snap: LapSnapshot) -> PaceModel:
         if kind == "base":
             prior[i], weight[i] = med.get(key, 0.0), 1e-6       # tiny: only keeps the system solvable
             continue
-        prior[i] = PRIOR["fuel"] if kind == "fuel" else PRIOR[kind][key]
+        prior[i] = start["fuel"] if kind == "fuel" else start[kind][key]
         x2 = float(np.mean(X[:, i] ** 2)) if len(laps) and X[:, i].any() else 0.0
         weight[i] = PRIOR_LAPS * max(x2, typical_x2[kind])
     A = X.T @ X + np.diag(weight)
@@ -113,19 +124,22 @@ def fit_pace(snap: LapSnapshot) -> PaceModel:
     offset = {"MEDIUM": 0.0, "SOFT": float(theta[idx["offset:SOFT"]]), "HARD": float(theta[idx["offset:HARD"]])}
     wear = {c: max(float(theta[idx[f"wear:{c}"]]), 0.0) for c in DRY}   # tyres don't get faster with age
     fuel = float(np.clip(theta[idx["fuel"]], 0.0, 0.12))
+    where = f"last year's race here ({start_from})" if start_from else "typical F1 values"
     for c in DRY:
         if counts[c] < 10:
-            notes.append(f"{c}: {counts[c]} clean laps so far, mostly the prior")
+            notes.append(f"{c}: {counts[c]} clean laps so far, mostly from {where}")
 
     seen = pit_loss_seen(snap)
-    pit_loss = float(seen["median_loss_s"]) if seen.get("stops_seen", 0) >= 2 else PRIOR["pit_loss"]
+    pit_loss = float(seen["median_loss_s"]) if seen.get("stops_seen", 0) >= 2 else start["pit_loss"]
     if seen.get("stops_seen", 0) < 2:
-        notes.append(f"pit loss: fewer than 2 green-flag stops seen, assumed {PRIOR['pit_loss']:.0f} s")
+        notes.append(f"pit loss: fewer than 2 green-flag stops seen, assumed {start['pit_loss']:.0f} s "
+                     f"from {where}")
 
     n = len(laps)
     confidence = "high" if n >= 150 and min(counts["MEDIUM"], max(counts["SOFT"], counts["HARD"])) >= 30 \
         else "medium" if n >= 40 else "low"
-    return PaceModel(total, base, offset, wear, fuel, pit_loss, n, counts, confidence, notes)
+    return PaceModel(total, base, offset, wear, fuel, pit_loss, n, counts, confidence, notes,
+                     pit_loss_measured=seen.get("stops_seen", 0) >= 2)
 
 
 def _stops_cost(model: PaceModel, snap: LapSnapshot, stop_laps: list[int]) -> float:
@@ -228,19 +242,26 @@ def simulate(snap: LapSnapshot, stops: list | None = None, rival_assumptions: di
         "two_compound_rule_met": not _needs_two(snap, used),
         "predicted_position": None if i is None else first_in_window + ahead,
         "rivals": rivals,
+        "after_first_stop": ({k: v for k, v in rejoin(snap, plan[0][0], plan[0][1], model,
+                                                    passing(snap, model)["pace_needed_for_even_chance_s"]).items()
+                              if k not in ("stop_lap", "compound")} if plan else None),
         "model": {"confidence": model.confidence, "clean_laps": model.clean_laps,
                   "wear_s_per_lap": {c: round(w, 3) for c, w in model.wear.items()},
                   "offset_vs_medium_s": {c: round(o, 2) for c, o in model.offset.items()},
                   "pit_loss_s": round(model.pit_loss, 1), "notes": model.notes},
-        "not_modelled": "traffic, rivals reacting to us, future safety cars; nearby cars on intermediates "
+        "not_modelled": "traffic beyond the first lap after a stop, rivals reacting to us, future safety cars; "
+                        "nearby cars on intermediates "
                         "or wets aren't in `rivals` and keep their current place",
     }
 
 
 def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: int = 2,
-               compounds: set[str] | None = None, top: int = 5) -> list[tuple[float, list[tuple[int, str]]]]:
+               compounds: set[str] | None = None, top: int = 5,
+               extra_s_per_lap: float = 0.0) -> list[tuple[float, list[tuple[int, str]]]]:
     """Every legal plan with up to max_stops (<= 2) stops, ranked by predicted time to the flag (fastest
-    first). compounds: tyres we may fit (default: dry compounds anyone has run so far)."""
+    first). compounds: tyres we may fit (default: dry compounds anyone has run so far).
+    extra_s_per_lap: time the current tyres lose per lap on top of the model's wear (a cliff seen in
+    clean air), charged on every lap still run on them."""
     model = model or fit_pace(snap)
     me, n, total = snap.ego, snap.lap, snap.total_laps
     cur = me.compound.value if me.compound.value in DRY else "MEDIUM"
@@ -250,6 +271,7 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
     cost = lambda lap: model.pit_loss * np.where(lap == n + 1, factor, 1.0)  # noqa: E731
     st = lambda c, a, b, age: model.stint_time(me.driver, c, a, b, age)    # noqa: E731
     a0 = me.tyre_age + 1
+    on_current = lambda last: st(cur, n + 1, last, a0) + extra_s_per_lap * (last - n)  # noqa: E731
     found: list[tuple[float, list[tuple[int, str]]]] = []
 
     def keep(times, plans):
@@ -257,13 +279,13 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
             found.append((float(times[i]), plans(i)))
 
     if not _needs_two(snap, used):
-        found.append((st(cur, n + 1, total, a0), []))
+        found.append((on_current(total), []))
     laps = np.arange(n + 1, total)
     if max_stops >= 1 and len(laps):
         for c1 in allowed:
             if _needs_two(snap, used | {c1}):
                 continue
-            t = st(cur, n + 1, laps, a0) + st(c1, laps + 1, total, 1) + cost(laps)
+            t = on_current(laps) + st(c1, laps + 1, total, 1) + cost(laps)
             keep(t, lambda i, c1=c1: [(int(laps[i]), c1)])
     if max_stops >= 2 and len(laps) > 1:
         l1, l2 = np.meshgrid(laps, laps, indexing="ij")
@@ -272,7 +294,86 @@ def best_plans(snap: LapSnapshot, model: PaceModel | None = None, *, max_stops: 
         for c1, c2 in itertools.product(allowed, repeat=2):
             if _needs_two(snap, used | {c1, c2}):
                 continue
-            t = st(cur, n + 1, l1, a0) + st(c1, l1 + 1, l2, 1) + st(c2, l2 + 1, total, 1) + cost(l1) + cost(l2)
+            t = on_current(l1) + st(c1, l1 + 1, l2, 1) + st(c2, l2 + 1, total, 1) + cost(l1) + cost(l2)
             keep(t, lambda i, c1=c1, c2=c2: [(int(l1[i]), c1), (int(l2[i]), c2)])
     found.sort(key=lambda r: r[0])
     return found[:top]
+
+
+def stop_cost_error(snap: LapSnapshot, model: PaceModel, plan: list[tuple[int, str]]) -> float:
+    """How far off the plan's stop costs can be while the stop cost is borrowed, not yet measured in
+    this race (0 once it is): ASSUMED_PIT_LOSS_ERROR of each stop's cost, a stop on the coming lap
+    under SC/VSC at its reduced cost, a red-flag stop at none."""
+    if model.pit_loss_measured:
+        return 0.0
+    factor = NEUTRAL_PIT_FACTOR.get(snap.track_status.value, 1.0)
+    return sum(ASSUMED_PIT_LOSS_ERROR * model.pit_loss * (factor if lap == snap.lap + 1 else 1.0) for lap, _ in plan)
+
+
+def cautious_pick(snap: LapSnapshot, model: PaceModel, ranked: list[tuple[float, list]]) -> tuple[float, list] | None:
+    """The fastest plan, unless a plan with fewer stops is slower by less than the extra stops' cost
+    error (an assumed stop cost can't tell them apart): then the fastest of those with fewer stops."""
+    if not ranked:
+        return None
+    t0, best = ranked[0]
+    close = [(t, plan) for t, plan in ranked if len(plan) < len(best)
+             and t - t0 < stop_cost_error(snap, model, best) - stop_cost_error(snap, model, plan)]
+    return min(close, key=lambda r: r[0]) if close else ranked[0]
+
+
+def plan_search(snap: LapSnapshot, max_stops: int = 2) -> dict:
+    """The optimiser as a tool: the fastest plan for each tyre sequence (up to max_stops more stops),
+    fastest first, so the Strategist starts from a full search instead of a few hand-picked plans.
+    A tyre cliff stint_pace sees in clean air is included: its extra loss per lap is charged on every
+    lap still run on these tyres, so whether to stop for it or ride it out is in the answer."""
+    model = fit_pace(snap)
+    pace = stint_pace(snap)
+    cliff = max(0.0, float(pace.get("recent_clean_air_vs_trend_s") or 0.0)) if pace.get("cliff") is True else 0.0
+    best: dict[tuple, tuple[float, list]] = {}
+    for t, plan in best_plans(snap, model, max_stops=min(2, max_stops), top=60, extra_s_per_lap=cliff):
+        key = tuple(c for _, c in plan)
+        if key not in best or t < best[key][0]:
+            best[key] = (t, plan)
+    ranked = sorted(best.values(), key=lambda r: r[0])[:6]
+    fastest = ranked[0][0] if ranked else 0.0
+    free = snap.track_status.value == "RED"
+    pas = passing(snap, model)
+    need = pas["pace_needed_for_even_chance_s"]
+
+    def row(t, plan):
+        r = {"stops": [{"lap": lap, "compound": c} for lap, c in plan] or "no more stops",
+             "predicted_time_to_flag_s": round(t, 1), "slower_than_best_s": round(t - fastest, 1)}
+        if plan:
+            r["after_first_stop"] = {k: v for k, v in rejoin(snap, plan[0][0], plan[0][1], model, need).items()
+                                     if k not in ("stop_lap", "compound")}
+        return r
+
+    stuck = stuck_now(snap, model)
+    pick = cautious_pick(snap, model, ranked)
+    close = None
+    if pick and ranked and pick[1] != ranked[0][1]:
+        shown = lambda plan: ", ".join(f"lap {lap} {c}" for lap, c in plan) or "no more stops"  # noqa: E731
+        close = (f"The fastest plan ({shown(ranked[0][1])}) beats {shown(pick[1])} by only "
+                 f"{pick[0] - ranked[0][0]:.1f} s, less than its extra stops' cost could be off by "
+                 f"(±{stop_cost_error(snap, model, ranked[0][1]) - stop_cost_error(snap, model, pick[1]):.1f} s: "
+                 f"the stop cost is assumed, not yet measured in this race). Too close to call: "
+                 f"take the plan with fewer stops.")
+    factor = NEUTRAL_PIT_FACTOR.get(snap.track_status.value, 1.0)
+    return {
+        "plans": [row(t, plan) for t, plan in ranked],
+        "too_close_to_call": close,
+        "passing_here": pas,
+        "stuck_now": stuck or "no: not stuck behind a car",
+        "stop_cost_s": 0.0 if free else round(model.pit_loss * factor, 1),
+        "stop_cost_measured": model.pit_loss_measured or
+            f"no: assumed (fewer than 2 green-flag stops in this race yet), could be off by "
+            f"±{ASSUMED_PIT_LOSS_ERROR * model.pit_loss:.0f} s per green-flag stop",
+        "note": ("Red flag: the race is stopped and a tyre change now is free." if free else
+                 "Stops on the coming lap cost less under a safety car or VSC." if snap.track_status.value in ("SC", "VSC")
+                 else "") or None,
+        "model": {"confidence": model.confidence, "clean_laps": model.clean_laps},
+        "tyre_cliff_included_s_per_lap": round(cliff, 2) if cliff else None,
+        "not_modelled": "rivals and undercuts, traffic beyond the first lap after a stop, future safety cars: "
+                        "check those with simulate and the "
+                        "Rival Modeler's report",
+    }
