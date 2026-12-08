@@ -1,8 +1,48 @@
 # PitWall
 
-A multi-agent LLM system that makes lap-by-lap F1 pit-stop calls on replayed 2026 races. The evaluation
-asks whether it beats the team's real strategy, a rule-based baseline, a plain optimiser and a single LLM
-agent. This is a CS486 Multi-Agent Systems final project by Valarie and Aidan.
+A multi-agent LLM system that makes lap-by-lap F1 pit-stop calls on replayed 2026 races, tested against the
+teams' real strategies, a plain optimiser, a rule-based baseline and a single LLM agent. A CS486 Multi-Agent
+Systems final project by Valarie and Aidan.
+
+## Results
+
+21 race/driver pairs from 7 races after the model's training cutoff (GPT-6 Luna), 3 seeds each: 63 runs per
+system. Every run is scored against the team's real strategy, replayed through the same simulator with the
+same seed. Negative = faster than the real team.
+
+| System | Mean vs real | Median vs real | Same or better place | Cost per race |
+|---|---|---|---|---|
+| **Multi-agent (4 agents)** | **−2.5 s** | **−0.6 s** | **87%** | $0.088 |
+| Optimiser (no LLM) | −2.2 s | 0.0 s | 86% | — |
+| Single LLM agent | −0.6 s | 0.0 s | 78% | $0.044 |
+| Rule-based | +4.7 s | +3.8 s | 46% | — |
+
+![Race time against the real team, every timed run](docs/figures/time_vs_real.png)
+
+- **It beats the real teams on average and ties plain search.** Against the optimiser it's 16 runs faster and
+  15 slower (p = 0.98). The Strategist starts from the same plan search, and where the agents depart from it
+  (rival threats, a safety car mid-plan) they win as often as they lose.
+- **Four agents beat one.** On the same race, driver and seed it's 2.1 s faster than the single agent, in 20
+  runs against 12. That's p = 0.036 per run, but 0.135 once each driver's seeds are averaged, so it's
+  promising, not proven. The single agent also broke the two-compound rule in 4 runs; the multi-agent system
+  never did.
+- **The rules only work with the structure.** Given the multi-agent system's rules in one prompt, the single
+  agent got much worse: 8.5 stops a race, repeating its own last call. The committed plan and the reviewer
+  are what make the rules hold.
+- **The Rival Modeler ranks well but runs hot.** Over 6,754 "will this car pit in 3 laps?" predictions
+  checked against real stops, its AUC is 0.72, against 0.65 for a tyre-age model, but when it says 84%,
+  about 26% stop.
+- **Event-driven routing** uses about a third of the tokens of calling every agent every lap, for the same
+  results ([ablations](docs/ablation-results.md): 8 pairs, 1 seed, an earlier version).
+
+**Caveats.** Everything is measured in our simulator: the real strategy reproduces every real race exactly,
+but other strategies are adjusted with a fitted model. Several agent fixes were found by reading losing runs
+on these same 7 races, so results on unseen races are likely a little worse. The agents before those fixes
+don't work on the final simulator at all, so we can't measure how much the fixes are fitted.
+
+Full results, paired tests, per-race tables and the failures we found in the logs:
+[docs/final-results.md](docs/final-results.md). Slides: [docs/slides.html](docs/slides.html). To watch any run
+lap by lap, use the [replay viewer](#replay-viewer).
 
 Rules for contributors (human or AI) are in [CLAUDE.md](CLAUDE.md). Tasks, owners and every design decision
 are in [docs/PLAN.md](docs/PLAN.md).
@@ -59,11 +99,12 @@ The four agents in `multi_agent`:
 - **Telemetry Analyst:** fits tyre wear and flags cliffs.
 - **Rival Modeler:** estimates who will pit soon and the undercut/overcut threats.
 - **Strategist:** keeps a committed Plan A plus contingencies and revises it only when beliefs change. It
-  compares plans with the `simulate` tool.
+  starts from `plan_search` (every legal plan, ranked) and checks alternatives with `simulate`.
 
 The agents' tools are in [tools/](tools/):
-- Analysis tools: `query_laps`, `get_race_control`, `stint_pace`, `rival_summary`, `pit_loss_seen` and
-  `simulate`.
+- Analysis tools: `query_laps`, `get_race_control`, `stint_pace` (with lap flags: dirty air, battles,
+  blue flags), `rival_summary`, `pit_loss_seen`, `plan_search` (with traffic after each stop, and whether we're stuck
+  behind a car now) and `simulate`.
 - Code mode: `run_python`, which runs code in a bubblewrap sandbox with the lap-truncated data preloaded,
   plus a shared function library (`list_functions`, `save_function`).
 - The tyre model behind `simulate` and the optimiser starts from last year's race at the same track
@@ -181,5 +222,5 @@ baselines/  real strategy, rule-based, optimiser
 eval/       replay loop, eval harness
 viz/        Streamlit replay viewer
 tests/      pytest suite (sandbox tests need bubblewrap)
-docs/       PLAN.md (tasks, decisions), viewer mockup
+docs/       PLAN.md (tasks, decisions), final results, figures, slides, viewer mockup
 ```
